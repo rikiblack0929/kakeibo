@@ -176,6 +176,7 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
   </main>
 
   <main id="view-cal" hidden>
+    <div class="seg" id="cal-mode" style="margin-bottom:8px"></div>
     <div class="month" id="cal-month"></div>
     <div class="grid" id="cal-grid"></div>
     <div class="legend"><span class="spent">上: 使った額</span><span class="left">下: その日の残り</span><span>● 固定費の日</span></div>
@@ -186,12 +187,17 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
 
   <main id="view-plan" hidden>
     <div class="seg" id="plan-tab" style="margin-bottom:10px"></div>
-    <div id="plan-budget">
-      <div class="month" id="plan-month"></div>
+    <div id="plan-salary">
+      <div class="month" id="salary-month"></div>
       <div class="seg" id="plan-pick" style="margin-bottom:10px"></div>
-      <div class="card" id="plan-chart"></div>
-      <div class="card" id="plan-cats"></div>
+      <div class="card" id="salary-chart"></div>
+      <div class="card" id="salary-rows"></div>
       <details class="card" id="plan-detail"><summary>お金の配り方を見る</summary><div id="plan-calc"></div></details>
+    </div>
+    <div id="plan-cats" hidden>
+      <div class="month" id="plan-month"></div>
+      <div class="card" id="cats-chart"></div>
+      <div class="card" id="cats-rows"></div>
     </div>
     <div id="plan-bills" hidden>
       <div class="month" id="cycle-month"></div>
@@ -201,7 +207,7 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
   </main>
 
   <main id="view-set" hidden>
-    <section class="card"><h2>給料と予算の区間</h2><div id="set-money"></div></section>
+    <section class="card"><h2>給料と区間</h2><div id="set-money"></div></section>
     <section class="card"><h2>固定費</h2><div id="set-fixed"></div><button class="btn" id="add-fixed">固定費を追加</button></section>
     <section class="card"><h2>変動費のカテゴリ</h2><div id="set-cats"></div><button class="btn" id="add-cat">カテゴリを追加</button></section>
     <section class="card"><h2>カードと給料日</h2><div id="set-cards"></div></section>
@@ -291,17 +297,20 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
 
 <dialog id="salary"><form>
   <h2>給料</h2>
-  <p class="note">いつの予算から使うかを選んでください。それより前の予算は変わりません。</p>
+  <p class="note">どの給料から変えるかを選んでください。それより前の給料は変わりません。</p>
   <div class="seg" id="s-from" style="grid-auto-flow:row"></div>
   <label class="field">手取りの金額<input id="s-amount" type="text" inputmode="numeric" autocomplete="off"></label>
   <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
 </form></dialog>
 
 <dialog id="period"><form>
-  <h2>予算の区間</h2>
-  <label class="field">毎月の始まる日(31は月末)<input id="r-start" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+  <h2>ふだんの1か月の区間</h2>
+  <div class="two">
+    <label class="field">始まりの日<input id="r-start" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+    <label class="field">終わりの日(31は月末)<input id="r-end" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+  </div>
   <div class="calc" id="r-preview"></div>
-  <p class="note">過去の記録も新しい区間で集計し直します。記録そのものと、カードの締め日は変わりません。</p>
+  <p class="note">過去の記録も新しい区間で集計し直します。カードの期間は締め日で決まるので、ここでは変わりません。</p>
   <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
 </form></dialog>
 

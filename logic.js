@@ -4,6 +4,7 @@
 let periodStart = 28; // 予算の月が始まる日。保存用のキーは始まる日の月(画面での呼び名は periodMonth)
 const setPeriodStart = (day) => { periodStart = day; };
 const CARD_IDS = ['card1', 'card2'];
+const PAY_IDS = ['cash', ...CARD_IDS];
 
 const pad = (n) => String(n).padStart(2, '0');
 const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -93,6 +94,21 @@ const closingMonth = (card, date) => (date <= dayIn(monthOf(date), card.close) ?
 const payday = (day, ym) => toBusinessDay(dayIn(ym, day), -1);
 const salaryRange = (day, ym) => [payday(day, ym), addDays(payday(day, addMonths(ym, 1)), -1)];
 
+/* ---------- 給料と支払い方法の対応 ----------
+   現金は次の給料日の前日まで、カードは「その給料から引き落とされる請求」の利用期間を、その給料の分とする */
+const paidSameMonth = (data, id) => data.cards[id].payDay >= data.payday; // 給料日と同じ月に引き落とされるか
+const closingFor = (data, id, ym) => addMonths(ym, paidSameMonth(data, id) ? -1 : 0);
+function rangeFor(data, pay, ym) {
+  return pay === 'cash' ? salaryRange(data.payday, ym) : billInfo(data.cards[pay], closingFor(data, pay, ym)).range;
+}
+// その日にその方法で払うと、どの月の給料の分になるか
+function salaryMonthFor(data, pay, date) {
+  if (pay !== 'cash') return addMonths(closingMonth(data.cards[pay], date), paidSameMonth(data, pay) ? 1 : 0);
+  let ym = addMonths(monthOf(date), 1);
+  while (payday(data.payday, ym) > date) ym = addMonths(ym, -1);
+  return ym;
+}
+
 /* ---------- 固定費 ---------- */
 const recordKey = (f, ym) => `${f.id}:${ym}`;
 const isActive = (f, ym) => f.amount > 0 && f.day > 0 && f.start && ym >= f.start && (!f.end || ym <= f.end);
@@ -122,31 +138,29 @@ function plannedFixed(data, range) {
   }
   return list;
 }
-// 予算の月にかかる固定費。今の月だけは、登録前に払った分も1か月分として数える
-function periodFixed(data, period, now) {
-  const range = periodRange(period);
-  const list = [
-    ...data.entries.filter((e) => e.fixed && within(e.date, range)),
-    ...plannedFixed(data, range),
-  ];
-  if (period === periodOf(now)) {
-    for (const f of data.fixed) {
-      const ym = [monthOf(range[0]), monthOf(range[1])].find((m) => within(dayIn(m, f.day || 1), range));
-      if (ym && ym < f.start && f.start <= monthOf(now) && isActive(f, f.start)) {
-        list.push({ fixed: f.id, name: f.name, amount: f.amount, pay: f.pay, date: dayIn(ym, f.day) });
+// その給料の分になる固定費。今の期間だけは、登録前に払った分も1か月分として数える
+function salaryFixed(data, ym, now) {
+  const total = {};
+  for (const pay of PAY_IDS) {
+    const range = rangeFor(data, pay, ym);
+    const list = [...data.entries.filter((e) => e.fixed && within(e.date, range)), ...plannedFixed(data, range)];
+    if (within(now, range)) {
+      for (const f of data.fixed) {
+        const m = [monthOf(range[0]), monthOf(range[1])].find((x) => within(dayIn(x, f.day || 1), range));
+        if (m && m < f.start && f.start <= monthOf(now) && isActive(f, f.start)) list.push(f);
       }
     }
+    total[pay] = sum(list.filter((e) => e.pay === pay));
   }
-  const total = { cash: 0, card1: 0, card2: 0 };
-  for (const e of list) total[e.pay] += e.amount;
   return total;
 }
 
 /* ---------- 予算 ---------- */
 const EMPTY_PLAN = { salary: 0, mode: 'sum', cash: 0, card: 0, card1: 0, card2: 0, cats: {} };
-// その月に有効な予算 = その月以前で最後に決めたもの
-function planFor(data, period) {
-  const key = Object.keys(data.plans).filter((k) => k <= period).sort().pop();
+// ym の給料に有効な予算 = その月以前で最後に決めたもの。最初に決めた予算は、それより前にも使う
+function planFor(data, ym) {
+  const keys = Object.keys(data.plans).sort();
+  const key = keys.filter((k) => k <= ym).pop() || keys[0];
   return key ? data.plans[key] : EMPTY_PLAN;
 }
 function computePlan(plan, fixed) {
@@ -168,17 +182,28 @@ function computePlan(plan, fixed) {
     unassigned: variable.all - catTotal,
   };
 }
-function usage(data, period) {
-  const list = data.entries.filter((e) => !e.fixed && within(e.date, periodRange(period)));
-  const by = (key) => (v) => sum(list.filter((e) => e[key] === v));
-  const pay = by('pay');
-  const used = { all: sum(list), cash: pay('cash'), card1: pay('card1'), card2: pay('card2'), cat: by('category') };
+// 給料ごとの予算と使った額
+function salaryBudget(data, ym, now) {
+  const plan = planFor(data, ym);
+  const fixed = salaryFixed(data, ym, now);
+  const ranges = Object.fromEntries(PAY_IDS.map((p) => [p, rangeFor(data, p, ym)]));
+  const list = data.entries.filter((e) => !e.fixed && within(e.date, ranges[e.pay]));
+  const used = Object.fromEntries(PAY_IDS.map((p) => [p, sum(list.filter((e) => e.pay === p))]));
   used.card = used.card1 + used.card2;
-  return used;
+  used.all = used.cash + used.card;
+  return { ym, plan, fixed, ranges, list, used, calc: computePlan(plan, fixed) };
+}
+// ふだんの1か月の予算。カテゴリ予算の合計を全体とし、決めていなければ変動費に使える額にする
+function monthBudget(data, period, now) {
+  const range = periodRange(period);
+  const ym = salaryMonthFor(data, 'cash', range[0]);
+  const plan = planFor(data, ym);
+  const calc = computePlan(plan, salaryFixed(data, ym, now));
+  const list = data.entries.filter((e) => !e.fixed && within(e.date, range));
+  return { ym, plan, range, list, used: sum(list), budget: calc.catTotal || calc.variable.all };
 }
 // 残りを日割りにし、今週(日曜まで)に使える額を出す
-function pace(rest, period, now) {
-  const end = periodRange(period)[1];
+function pace(rest, end, now) {
   const daysLeft = daysBetween(now, end) + 1;
   const weekDays = Math.min(daysLeft, ((7 - toDate(now).getDay()) % 7) + 1);
   const perDay = Math.floor(Math.max(0, rest) / daysLeft);
@@ -202,38 +227,27 @@ function bill(data, cardId, ym, now) {
     partial: manual === undefined && info.range[0] < data.since,
   };
 }
-// 引き落とし日が期間内に入る請求
-function billsPaidIn(data, range, now) {
-  const list = [];
-  for (const id of CARD_IDS) {
-    for (let ym = addMonths(monthOf(range[0]), -2); ym <= monthOf(range[1]); ym = addMonths(ym, 1)) {
-      const b = bill(data, id, ym, now);
-      if (within(b.payDate, range)) list.push(b);
-    }
-  }
-  return list.sort((a, b) => a.payDate.localeCompare(b.payDate));
-}
 function salaryCycle(data, ym, now) {
   const range = salaryRange(data.payday, ym);
-  const bills = billsPaidIn(data, range, now);
+  const bills = CARD_IDS.map((id) => bill(data, id, closingFor(data, id, ym), now)).sort((a, b) => a.payDate.localeCompare(b.payDate));
   const fixed = [
     ...data.entries.filter((e) => e.fixed && e.pay === 'cash' && within(e.date, range)),
     ...plannedFixed(data, range).filter((e) => e.pay === 'cash'),
   ].sort((a, b) => a.date.localeCompare(b.date));
-  const plan = planFor(data, periodOf(addDays(range[0], 7)));
+  const plan = planFor(data, ym);
   return { range, bills, fixed, salary: plan.salary, cashBudget: plan.cash, rest: plan.salary - sum(bills) - sum(fixed) };
 }
 // 次に来るカードの引き落としを払う給料の月
 function nextCycleMonth(data, now) {
-  for (let ym = addMonths(monthOf(now), -1); ; ym = addMonths(ym, 1)) {
-    if (billsPaidIn(data, salaryRange(data.payday, ym), now).some((b) => b.payDate >= now)) return ym;
-  }
+  let ym = addMonths(monthOf(now), -2);
+  while (salaryCycle(data, ym, now).bills.every((b) => b.payDate < now)) ym = addMonths(ym, 1);
+  return ym;
 }
 
 if (typeof module !== 'undefined') {
   module.exports = {
     periodMonth, setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
-    payday, salaryRange, dueFixed, plannedFixed, periodFixed, computePlan, planFor, usage, pace, bill, billsPaidIn,
-    salaryCycle, nextCycleMonth,
+    payday, salaryRange, rangeFor, salaryMonthFor, dueFixed, plannedFixed, salaryFixed, computePlan, planFor, salaryBudget,
+    monthBudget, pace, bill, salaryCycle, nextCycleMonth,
   };
 }

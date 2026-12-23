@@ -219,6 +219,8 @@ function readMoney(ids) {
   }
   return out;
 }
+const salaryName = (ym) => { const d = payday(data.payday, ym); return `${shortDate(d)}(${weekday(d)})の給料`; };
+const rangeText = (range) => range.map(shortDate).join('〜');
 const badMoney = () => alert(`金額は${MAX_DIGITS}桁以内の数字で入力してください`);
 function onSubmit(id, handler) {
   $(id).querySelector('form').onsubmit = (event) => { event.preventDefault(); handler(); };
@@ -240,7 +242,7 @@ function askAdd(cat) {
     date: $('add-date').value || today(), memo: $('add-memo').value.trim(), created: Date.now(),
   };
   $('ask-text').textContent = `${pending.amount.toLocaleString('ja-JP')}円を「${cat.name}」で追加しますか?`;
-  const b = payBudget(pending.pay, periodOf(pending.date));
+  const b = payBudget(pending.pay, pending.date);
   $('ask-info').replaceChildren(
     line('支払い方法', payName(pending.pay)),
     line('日付', `${shortDate(pending.date)}(${weekday(pending.date)})${pending.date === today() ? ' 今日' : ''}`),
@@ -267,60 +269,76 @@ function renderAmount() {
   $('amount').textContent = yen(Number(digits));
   $('amount').classList.toggle('empty', !digits);
 }
-function budgetOf(period) {
-  const plan = planFor(data, period);
-  const fixed = periodFixed(data, period, today());
-  return { plan, fixed, calc: computePlan(plan, fixed), used: usage(data, period) };
-}
 const hasPlan = (plan) => plan.cash + plan.card + plan.card1 + plan.card2 > 0;
 
-// 支払い方法ごとの変動費の予算と使った額。budget が null なら予算なし
-function payBudget(pay, period) {
-  const { plan, calc, used } = budgetOf(period);
-  if (!hasPlan(plan)) return { label: '残り', budget: null, used: used[pay] };
-  if (calc.variable[pay] === null) return { label: 'カード2枚の残り', budget: calc.variable.card, used: used.card, own: used[pay] };
-  return { label: `${payName(pay)}の残り`, budget: calc.variable[pay], used: used[pay] };
+// その日にその方法で払うときの予算と使った額。budget が null なら予算なし
+function payBudget(pay, date) {
+  const { ym, plan, calc, used, ranges } = salaryBudget(data, salaryMonthFor(data, pay, date), today());
+  const base = { ym, range: ranges[pay], used: used[pay], budget: null, label: '残り' };
+  if (!hasPlan(plan)) return base;
+  if (calc.variable[pay] === null) return { ...base, label: 'カード2枚の残り', budget: calc.variable.card, used: used.card, own: used[pay] };
+  return { ...base, label: `${payName(pay)}の残り`, budget: calc.variable[pay] };
 }
 function renderAdd() {
   segment($('add-pay'), payOptions(), data.lastPay, (id) => commit({ lastPay: id }));
   categoryButtons($('add-cats'), visibleCats(), null, askAdd);
 
   const now = today();
-  const period = periodOf(now);
-  const b = payBudget(data.lastPay, period);
+  const b = payBudget(data.lastPay, now);
   const ready = b.budget !== null;
   const rest = b.budget - b.used;
-  $('sum-label').textContent = ready ? `${b.label}(〜${shortDate(periodRange(period)[1])})` : `今月${payName(data.lastPay)}で使った額`;
+  $('sum-label').textContent = `${ready ? b.label : `${payName(data.lastPay)}で使った額`}(${rangeText(b.range)})`;
   $('sum-value').textContent = yen(ready ? rest : b.used);
   $('sum-value').classList.toggle('over', ready && rest < 0);
   $('sum-bar').replaceWith(Object.assign(progress(b.used, b.budget), { id: 'sum-bar', hidden: !ready }));
   const part = (label, n) => el('span', {}, `${label} `, el('b', { textContent: yen(n) }));
   $('sum-split').replaceChildren(...(ready
-    ? [part('予算', b.budget), part('使った', b.used), ...(b.own === undefined ? [] : [part(`うち${payName(data.lastPay)}`, b.own)]), part('1日あと', pace(rest, period, now).perDay)]
+    ? [part('予算', b.budget), part('使った', b.used), ...(b.own === undefined ? [] : [part(`うち${payName(data.lastPay)}`, b.own)]), part('1日あと', pace(rest, b.range[1], now).perDay),
+      ...(data.lastPay === 'cash' ? [] : [`${salaryName(b.ym)}で払う分`])]
     : ['「予算管理」で予算を決めると、残りが表示されます']));
 }
 
 /* ---------- カレンダー ---------- */
+let calMode = 'month';
 let calPeriod = periodOf(today());
+let calSalary = null; // null なら、今カードを使うと払うことになる給料
 let calDay = null; // 選んだ日。null なら期間すべて
 
+// 今カードを使うと払うことになる給料(2枚で違うときは早いほう)
+const currentSalary = () => CARD_IDS.map((id) => salaryMonthFor(data, id, today())).sort()[0];
+
+// 表示する範囲・予算・記録をそろえる。給料ごとの表示はカード2枚だけで、それぞれの期間から外れた分は含めない
+function calendarData() {
+  const now = today();
+  if (calMode === 'month') {
+    const m = monthBudget(data, calPeriod, now);
+    return { range: m.range, ready: m.budget > 0, budget: m.budget, detail: rangeText(m.range), has: (e) => within(e.date, m.range) };
+  }
+  const ym = calSalary || currentSalary();
+  const b = { ...salaryBudget(data, ym, now), salaryDay: payday(data.payday, ym) };
+  const edges = CARD_IDS.flatMap((id) => b.ranges[id]).sort();
+  const range = [edges[0], edges[3]];
+  return {
+    range, ready: hasPlan(b.plan), budget: b.calc.variable.card, detail: `${shortDate(b.salaryDay)}の給料で払う分 ${rangeText(range)}`,
+    has: (e) => e.pay !== 'cash' && within(e.date, b.ranges[e.pay]),
+  };
+}
 function renderCalendar() {
   const now = today();
-  const range = periodRange(calPeriod);
-  pager($('cal-month'), periodName(calPeriod), periodText(calPeriod), (n) => {
-    calPeriod = addMonths(calPeriod, n);
+  segment($('cal-mode'), [['month', 'ふだん(1か月)'], ['salary', '給料ごと(カード)']], calMode, (id) => { calMode = id; calDay = null; renderCalendar(); });
+  const { range, ready, budget, detail, has } = calendarData();
+  pager($('cal-month'), monthName(periodMonth(range)), detail, (n) => {
+    if (calMode === 'month') calPeriod = addMonths(calPeriod, n);
+    else calSalary = addMonths(calSalary || currentSalary(), n);
     calDay = null;
     renderCalendar();
   });
-  const entries = data.entries.filter((e) => within(e.date, range))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
-  const planned = plannedFixed(data, range);
-  const { plan, calc, used } = budgetOf(calPeriod);
-  const ready = hasPlan(plan);
+  const entries = data.entries.filter(has).sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
+  const planned = plannedFixed(data, range).filter(has);
 
   const cells = [...'日月火水木金土'].map((w, i) => el('div', { className: `week ${['sun', '', '', '', '', '', 'sat'][i]}`, textContent: w }));
   const last = addDays(range[1], 6 - toDate(range[1]).getDay());
-  let rest = calc.variable.all;
+  let rest = budget;
   for (let d = addDays(range[0], -toDate(range[0]).getDay()); d <= last; d = addDays(d, 1)) {
     const w = toDate(d).getDay();
     const red = w === 0 || holidays(Number(d.slice(0, 4))).has(d);
@@ -342,10 +360,10 @@ function renderCalendar() {
   $('cal-grid').replaceChildren(...cells);
 
   const total = (label, n, cls) => el('div', {}, label, el('b', { textContent: yen(n), className: cls }));
-  const left = calc.variable.all - used.all;
-  $('cal-totals').replaceChildren(...(ready ? [total('変動費の予算', calc.variable.all, '')] : []),
-    total('使った', used.all, 'spent'), ...(ready ? [total('残り', left, left < 0 ? 'spent' : 'left')] : []));
-  $('cal-fixed').textContent = `このほかに固定費 ${yen(sum(entries.filter((e) => e.fixed)))}(支払い済み)`;
+  const used = sum(entries.filter((e) => !e.fixed));
+  $('cal-totals').replaceChildren(...(ready ? [total('変動費の予算', budget, '')] : []),
+    total('使った', used, 'spent'), ...(ready ? [total('残り', budget - used, used > budget ? 'spent' : 'left')] : []));
+  $('cal-fixed').textContent = `このほかに固定費 ${yen(sum(entries.filter((e) => e.fixed)))}(記録済み)`;
   renderCalendarList(entries, planned);
 }
 function renderCalendarList(entries, planned) {
@@ -410,7 +428,8 @@ function deleteEdit() {
 }
 
 /* ---------- 予算 ---------- */
-let planTab = 'budget';
+let planTab = 'salary';
+let planSalary = null; // null なら currentSalary()
 let planPeriod = periodOf(today());
 
 let planPick = 'all';
@@ -446,66 +465,91 @@ const swatch = (c) => {
   return dot;
 };
 function renderPlan() {
-  segment($('plan-tab'), [['budget', '予算'], ['bills', '引き落とし']], planTab, (id) => { planTab = id; renderPlan(); });
-  $('plan-budget').hidden = planTab !== 'budget';
-  $('plan-bills').hidden = planTab !== 'bills';
-  renderBudget();
-  renderBills();
+  segment($('plan-tab'), [['salary', '給料ごと'], ['cats', 'カテゴリ'], ['bills', '引き落とし']], planTab, (id) => { planTab = id; renderPlan(); $('view-plan').scrollTop = 0; });
+  for (const id of ['salary', 'cats', 'bills']) $(`plan-${id}`).hidden = planTab !== id;
+  ({ salary: renderSalary, cats: renderCats, bills: renderBills })[planTab]();
 }
-function renderBudget() {
-  const now = today();
-  const current = periodOf(now) === planPeriod;
-  pager($('plan-month'), periodName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderBudget(); });
-  const { plan, fixed, calc, used } = budgetOf(planPeriod);
-  const ready = hasPlan(plan);
-  const decide = el('button', { className: 'btn primary', textContent: ready ? '予算を変更' : '予算を決める', onclick: openPlan });
-  $('plan-pick').hidden = $('plan-cats').hidden = $('plan-detail').hidden = !ready;
-  if (!ready) {
-    $('plan-chart').replaceChildren(el('h2', { textContent: '予算はまだ決まっていません' }),
-      note('先に「設定」で固定費を登録しておくと、使えるお金を正しく計算できます。'), decide);
-    return;
-  }
-  segment($('plan-pick'), [['all', '全体'], ['cash', '現金'], ['card', 'カード計'], ...CARD_IDS.map((id) => [id, payName(id)])], planPick,
-    (id) => { planPick = id; renderBudget(); });
-
-  const spent = used[planPick];
-  const budget = calc.variable[planPick]; // 合算で決めたときのカード別は null
-  const rest = budget - spent;
-  const inPick = (e) => planPick === 'all' || e.pay === planPick || (planPick === 'card' && e.pay !== 'cash');
-  const list = data.entries.filter((e) => !e.fixed && within(e.date, periodRange(planPeriod)) && inPick(e));
-  const cats = [...new Set([...data.categories.map((c) => c.id), ...list.map((e) => e.category)])]
-    .map((id) => ({ c: category(id), amount: sum(list.filter((e) => e.category === id)), budget: plan.cats[id] || 0 }));
+const planButton = (plan, ym) => el('button', {
+  className: 'btn primary', textContent: hasPlan(plan) ? '予算を変更' : '予算を決める', onclick: () => openPlan(ym),
+});
+const noPlan = (plan, ym) => [el('h2', { textContent: '予算はまだ決まっていません' }),
+  note('先に「設定」で固定費を登録しておくと、使えるお金を正しく計算できます。'), planButton(plan, ym)];
+const facts = (list) => el('div', { className: 'totals' }, ...list.map(([k, n]) => el('div', {}, k, el('b', { textContent: yen(n) }))));
+// 記録をカテゴリごとに合計する
+function byCategory(list, budgets = {}) {
+  return [...new Set([...data.categories.map((c) => c.id), ...list.map((e) => e.category)])]
+    .map((id) => ({ c: category(id), amount: sum(list.filter((e) => e.category === id)), budget: budgets[id] || 0 }));
+}
+function budgetDonut(cats, used, budget) {
   const slices = cats.filter((x) => x.amount).sort((a, b) => a.c.color - b.c.color)
     .map((x) => ({ name: x.c.name, amount: x.amount, color: colorOf(x.c) }));
+  if (budget === null) return donut(slices, used || 1, '使った', yen(used), '');
+  return donut(slices, Math.max(budget, used, 1), used > budget ? 'オーバー' : '残り', yen(Math.abs(budget - used)),
+    budget > 0 ? `${Math.round((used / budget) * 100)}% 使用` : '', used > budget);
+}
 
-  const facts = budget === null
-    ? [note('カードは2枚合算の予算なので、ここでは使った額だけを表示しています。')]
-    : [el('div', { className: 'totals' },
-      ...[['予算', budget], ['使った', spent], ...(current ? [['1日あと', pace(rest, planPeriod, now).perDay]] : [])]
-        .map(([k, n]) => el('div', {}, k, el('b', { textContent: yen(n) }))))];
-  $('plan-chart').replaceChildren(
-    budget === null
-      ? donut(slices, spent || 1, '使った', yen(spent), '')
-      : donut(slices, Math.max(budget, spent, 1), rest < 0 ? 'オーバー' : '残り', yen(Math.abs(rest)),
-        budget > 0 ? `${Math.round((spent / budget) * 100)}% 使用` : '', rest < 0),
-    ...facts);
+function renderSalary() {
+  const now = today();
+  const ym = planSalary || currentSalary();
+  const b = salaryBudget(data, ym, now);
+  const ready = hasPlan(b.plan);
+  pager($('salary-month'), salaryName(ym), '支払い方法ごとの残り', (n) => { planSalary = addMonths(ym, n); renderSalary(); });
+  $('plan-pick').hidden = $('salary-rows').hidden = $('plan-detail').hidden = !ready;
+  if (!ready) return $('salary-chart').replaceChildren(...noPlan(b.plan, ym));
 
-  const rows = planPick === 'all'
-    ? cats.filter((x) => x.budget || x.amount).map(({ c, amount, budget: b }) => {
-      const p = pace(b - amount, planPeriod, now);
-      return el('div', { className: 'budget' },
-        el('div', { className: 'row' }, el('span', {}, swatch(c), `${c.icon} ${c.name}`),
-          el('b', { textContent: b ? restText(b - amount) : `${yen(amount)}(予算なし)`, className: b && amount > b ? 'over' : '' })),
-        progress(amount, b, colorOf(c)),
-        el('div', { className: 'row detail' }, el('span', { textContent: `${yen(amount)} / ${yen(b)}` }),
-          el('span', { textContent: current && b > amount ? `1日 ${yen(p.perDay)}` : '' })),
-        ...(current && b > amount && p.week < b - amount ? [el('div', { className: 'detail', textContent: `今週あと ${yen(p.week)}` })] : []));
-    })
-    : cats.filter((x) => x.amount).sort((a, b) => b.amount - a.amount).map(({ c, amount }) =>
-      el('div', { className: 'line' }, el('span', {}, swatch(c), `${c.icon} ${c.name}`), el('span', { textContent: `${yen(amount)}(${Math.round((amount / spent) * 100)}%)` })));
-  $('plan-cats').replaceChildren(el('h2', { textContent: planPick === 'all' ? 'カテゴリごとの残り' : '何に使ったか' }),
-    ...(rows.length ? rows : [note('まだ記録がありません')]), decide);
-  $('plan-calc').replaceChildren(...stepOne(plan, fixed, calc), ...stepTwo(plan, fixed, calc), ...stepThree(calc));
+  segment($('plan-pick'), [['all', '全体'], ['cash', '現金'], ['card', 'カード計'], ...CARD_IDS.map((id) => [id, payName(id)])], planPick,
+    (id) => { planPick = id; renderSalary(); });
+  const used = b.used[planPick];
+  const budget = b.calc.variable[planPick]; // 合算で決めたときのカード別は null
+  const cats = byCategory(b.list.filter((e) => planPick === 'all' || e.pay === planPick || (planPick === 'card' && e.pay !== 'cash')));
+  const range = b.ranges[planPick];
+  $('salary-chart').replaceChildren(
+    ...(range ? [el('div', { className: 'label', style: 'text-align:center', textContent: `${rangeText(range)}・${rangeState(range, now)}` })] : []),
+    budgetDonut(cats, used, budget),
+    budget === null ? note('カードは2枚合算の予算なので、ここでは使った額だけを表示しています。')
+      : facts([['予算', budget], ['使った', used], ...(range && within(now, range) ? [['1日あと', pace(budget - used, range[1], now).perDay]] : [])]));
+
+  const payRow = (pay) => {
+    const limit = b.calc.variable[pay];
+    const n = b.used[pay];
+    return el('div', { className: 'budget' },
+      el('div', { className: 'row' }, el('span', { textContent: payName(pay) }),
+        el('b', { textContent: limit === null ? `使った ${yen(n)}` : restText(limit - n), className: limit !== null && n > limit ? 'over' : '' })),
+      ...(limit === null ? [] : [progress(n, limit)]),
+      el('div', { className: 'row detail' }, el('span', { textContent: `${rangeText(b.ranges[pay])}・${rangeState(b.ranges[pay], now)}` }),
+        el('span', { textContent: limit === null ? '' : `${yen(n)} / ${yen(limit)}` })));
+  };
+  const rows = planPick === 'all' || planPick === 'card'
+    ? (planPick === 'all' ? PAY_IDS : CARD_IDS).map(payRow)
+    : cats.filter((x) => x.amount).sort((x, y) => y.amount - x.amount).map(({ c, amount }) =>
+      el('div', { className: 'line' }, el('span', {}, swatch(c), `${c.icon} ${c.name}`), el('span', { textContent: `${yen(amount)}(${Math.round((amount / used) * 100)}%)` })));
+  $('salary-rows').replaceChildren(el('h2', { textContent: range ? '何に使ったか' : '支払い方法ごと' }),
+    ...(rows.length ? rows : [note('まだ記録がありません')]), planButton(b.plan, ym));
+  $('plan-calc').replaceChildren(...stepOne(b.plan, b.fixed, b.calc), ...stepTwo(b.plan, b.fixed, b.calc), ...stepThree(b.calc));
+}
+const rangeState = (range, now) => (now < range[0] ? 'これから' : now > range[1] ? '終了' : '今ここ');
+
+function renderCats() {
+  const now = today();
+  const m = monthBudget(data, planPeriod, now);
+  const current = within(now, m.range);
+  pager($('plan-month'), periodName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderCats(); });
+  $('cats-rows').hidden = !hasPlan(m.plan);
+  if (!hasPlan(m.plan)) return $('cats-chart').replaceChildren(...noPlan(m.plan, m.ym));
+  const cats = byCategory(m.list, m.plan.cats);
+  $('cats-chart').replaceChildren(budgetDonut(cats, m.used, m.budget),
+    facts([['予算', m.budget], ['使った', m.used], ...(current ? [['1日あと', pace(m.budget - m.used, m.range[1], now).perDay]] : [])]));
+  const rows = cats.filter((x) => x.budget || x.amount).map(({ c, amount, budget }) => {
+    const p = pace(budget - amount, m.range[1], now);
+    const left = current && budget > amount;
+    return el('div', { className: 'budget' },
+      el('div', { className: 'row' }, el('span', {}, swatch(c), `${c.icon} ${c.name}`),
+        el('b', { textContent: budget ? restText(budget - amount) : `${yen(amount)}(予算なし)`, className: budget && amount > budget ? 'over' : '' })),
+      progress(amount, budget, colorOf(c)),
+      el('div', { className: 'row detail' }, el('span', { textContent: `${yen(amount)} / ${yen(budget)}` }), el('span', { textContent: left ? `1日 ${yen(p.perDay)}` : '' })),
+      ...(left && p.week < budget - amount ? [el('div', { className: 'detail', textContent: `今週あと ${yen(p.week)}` })] : []));
+  });
+  $('cats-rows').replaceChildren(el('h2', { textContent: 'カテゴリごとの残り' }), ...(rows.length ? rows : [note('まだ記録がありません')]), planButton(m.plan, m.ym));
 }
 const balance = (n, over, left) => (n < 0
   ? Object.assign(line(over, yen(-n)), { className: 'line over' })
@@ -528,11 +572,13 @@ function stepTwo(plan, fixed, calc) {
 const stepThree = (calc) => [line('カテゴリ予算の合計', yen(calc.catTotal)), balance(calc.unassigned, '分けすぎ', '分け残し')];
 
 let planMode = 'sum';
+let planEdit = ''; // 編集中の給料の月
 const MONEY_FIELDS = ['salary', 'cash', 'card', 'card1', 'card2'];
-function openPlan() {
-  const plan = planFor(data, planPeriod);
+function openPlan(ym) {
+  planEdit = ym;
+  const plan = planFor(data, ym);
   planMode = plan.mode;
-  $('plan-title').textContent = `${periodName(planPeriod)}からの予算`;
+  $('plan-title').textContent = `${salaryName(ym)}からの予算`;
   for (const k of MONEY_FIELDS) $(`p-${k}`).value = plan[k] || '';
   for (const id of CARD_IDS) $(`p-${id}-name`).textContent = payName(id);
   const cats = data.categories.filter((c) => !c.hidden || plan.cats[c.id]);
@@ -564,7 +610,7 @@ function setPlanMode(mode) {
 }
 function renderPlanForm() {
   const plan = readPlan(false);
-  const fixed = periodFixed(data, planPeriod, today());
+  const fixed = salaryFixed(data, planEdit, today());
   const calc = computePlan(plan, fixed);
   segment($('p-mode'), [['sum', '2枚合算で決める'], ['each', 'カードごとに決める']], planMode, setPlanMode);
   $('p-card-field').hidden = planMode === 'each';
@@ -576,7 +622,7 @@ function renderPlanForm() {
 function savePlan() {
   const plan = readPlan(true);
   if (!plan) return badMoney();
-  if (commit({ plans: { ...data.plans, [planPeriod]: plan } })) toast('予算を保存しました');
+  if (commit({ plans: { ...data.plans, [planEdit]: plan } })) toast('予算を保存しました');
   $('plan').close();
 }
 
@@ -585,8 +631,8 @@ let cycleMonth = null; // null なら次の引き落としを払う給料
 
 const billState = (b) => (b.manual ? '請求額を入力済み' : b.closed ? '締め済み' : 'まだ増えます');
 function billButton(b) {
-  const detail = `${shortDate(b.payDate)}(${weekday(b.payDate)}) 引き落とし・${billState(b)}`;
-  const name = el('span', { className: 'name' }, payName(b.cardId), el('small', { textContent: detail }));
+  const detail = `${rangeText(b.range)}の利用分・${billState(b)}`;
+  const name = el('span', { className: 'name' }, `${payName(b.cardId)} ${shortDate(b.payDate)}(${weekday(b.payDate)})払い`, el('small', { textContent: detail }));
   if (b.partial) name.append(el('small', { className: 'over', textContent: '使い始める前の利用分は未入力です' }));
   return el('button', { className: 'item', onclick: () => openBill(b) }, name, el('strong', { textContent: yen(b.amount) }));
 }
@@ -594,7 +640,7 @@ function renderBills() {
   const now = today();
   const ym = cycleMonth || nextCycleMonth(data, now);
   const c = salaryCycle(data, ym, now);
-  pager($('cycle-month'), `${shortDate(c.range[0])}(${weekday(c.range[0])})の給料`, `次の給料日の前日 ${shortDate(c.range[1])} まで`,
+  pager($('cycle-month'), salaryName(ym), `次の給料日の前日 ${shortDate(c.range[1])} まで`,
     (n) => { cycleMonth = addMonths(ym, n); renderBills(); });
   const result = c.salary
     ? [line('給料', yen(c.salary)), line('カードの引き落とし', `- ${yen(sum(c.bills))}`), line('現金・口座払いの固定費', `- ${yen(sum(c.fixed))}`),
@@ -631,29 +677,29 @@ function saveBill() {
 }
 
 /* ---------- 設定 ---------- */
-const nextPeriod = () => addMonths(periodOf(today()), 1);
+const lastPayday = () => salaryMonthFor(data, 'cash', today());
 
 function renderMoneySettings() {
-  const now = periodOf(today());
-  const salary = [now, nextPeriod()].map((p) => planFor(data, p).salary);
+  const now = lastPayday();
+  const next = addMonths(now, 1);
+  const salary = [now, next].map((ym) => planFor(data, ym).salary);
   const row = (name, detail, value, onclick) => el('button', { className: 'item', onclick },
     el('span', { className: 'name' }, name, el('small', { textContent: detail })), el('strong', { textContent: value }));
-  const detail = salary[0] === salary[1] ? '手取り' : `${periodText(now)}は ${yen(salary[0])}、${periodText(nextPeriod())}から変更`;
   $('set-money').replaceChildren(
-    row('給料', detail, salary[1] ? yen(salary[1]) : '未入力', openSalary),
-    row('予算の区間', `今の区間 ${periodText(now)}`, `${data.periodStart === 31 ? '月末' : `${data.periodStart}日`}から`, openPeriod));
+    row('給料(手取り)', salary[0] === salary[1] ? '' : `${salaryName(now)}は ${yen(salary[0])}、${salaryName(next)}から変更`,
+      salary[1] ? yen(salary[1]) : '未入力', openSalary),
+    row('ふだんの1か月の区間', 'カレンダーとカテゴリ予算で使います', periodText(periodOf(today())), openPeriod));
 }
 let salaryFrom = '';
 function openSalary() {
-  const now = periodOf(today());
-  pickSalaryFrom(planFor(data, now).salary ? nextPeriod() : now);
+  pickSalaryFrom(addMonths(lastPayday(), 1));
   $('salary').showModal();
 }
-function pickSalaryFrom(period) {
-  salaryFrom = period;
-  const now = periodOf(today());
-  segment($('s-from'), [now, nextPeriod()].map((p, i) => [p, `${i ? '次' : '今'}の区間 ${periodText(p)}`]), period, pickSalaryFrom);
-  $('s-amount').value = planFor(data, period).salary || '';
+function pickSalaryFrom(ym) {
+  salaryFrom = ym;
+  const now = lastPayday();
+  segment($('s-from'), [now, addMonths(now, 1)].map((m) => [m, `${salaryName(m)}から`]), ym, pickSalaryFrom);
+  $('s-amount').value = planFor(data, ym).salary || '';
 }
 function saveSalary() {
   const salary = parseAmount($('s-amount').value);
@@ -661,22 +707,27 @@ function saveSalary() {
   if (commit({ plans: { ...data.plans, [salaryFrom]: { ...planFor(data, salaryFrom), salary } } })) toast('給料を保存しました');
   $('salary').close();
 }
+// 始まりと終わりは連動する(すき間や重なりができると、記録が抜けたり二重になったりするため)
+const dayBefore = (n) => (n === 1 ? 31 : n - 1);
+const dayAfter = (n) => (n === 31 ? 1 : n + 1);
 function openPeriod() {
   $('r-start').value = data.periodStart;
-  previewPeriod();
+  linkPeriod('r-start');
   $('period').showModal();
 }
-function previewPeriod() {
-  const day = parseDay($('r-start').value);
+function linkPeriod(changed) {
+  const day = parseDay($(changed).value);
   if (!day) return $('r-preview').replaceChildren(line('1〜31で入力してください', ''));
-  setPeriodStart(day); // 表示用に一時的に切り替える
+  if (changed === 'r-start') $('r-end').value = dayBefore(day);
+  else $('r-start').value = dayAfter(day);
+  setPeriodStart(parseDay($('r-start').value)); // 表示用に一時的に切り替える
   const now = periodOf(today());
   $('r-preview').replaceChildren(...[now, addMonths(now, 1)].map((p, i) => line(`${i ? '次' : '今'}の区間(${periodName(p)})`, periodText(p))));
   setPeriodStart(data.periodStart);
 }
 function savePeriod() {
   const day = parseDay($('r-start').value);
-  if (!day) return alert('始まる日を1〜31で入力してください');
+  if (!day || !parseDay($('r-end').value)) return alert('始まりと終わりを1〜31で入力してください');
   if (commit({ periodStart: day })) toast('予算の区間を変更しました');
   $('period').close();
 }
@@ -868,8 +919,9 @@ function show(name) {
   }
   calPeriod = planPeriod = periodOf(today());
   calDay = null;
-  cycleMonth = null;
+  cycleMonth = calSalary = planSalary = null;
   render();
+  $(`view-${name}`).scrollTop = 0;
 }
 
 $('toast').onclick = () => { $('toast').hidden = true; };
@@ -892,7 +944,7 @@ onSubmit('cards', saveCards);
 onSubmit('bill', saveBill);
 onSubmit('salary', saveSalary);
 onSubmit('period', savePeriod);
-$('r-start').oninput = previewPeriod;
+for (const id of ['r-start', 'r-end']) $(id).oninput = () => linkPeriod(id);
 $('plan').oninput = renderPlanForm;
 $('edit-delete').onclick = deleteEdit;
 $('f-delete').onclick = deleteFixed;
