@@ -1,75 +1,126 @@
 'use strict';
+// 日付や予算の計算は logic.js にある。
+// このファイルは公開されるので、カード名・返済名・金額など個人の情報は書かない
 
-// カテゴリを変えたいときはここを編集する(id は記録と紐づくので変更しない)
-const CATEGORIES = [
-  { id: 'food', name: '食費', icon: '🍙' },
-  { id: 'eatout', name: '外食', icon: '🍜' },
-  { id: 'daily', name: '日用品', icon: '🧴' },
-  { id: 'transport', name: '交通費', icon: '🚃' },
-  { id: 'fun', name: '娯楽', icon: '🎮' },
-  { id: 'clothes', name: '衣服・美容', icon: '👕' },
-  { id: 'fixed', name: '固定費', icon: '🏠' },
-  { id: 'other', name: 'その他', icon: '📦' },
-];
-const KEY = 'kakeibo.v1';
+const KEY = 'kakeibo.v2';
+const OLD_KEY = 'kakeibo.v1';
 const MAX_DIGITS = 8;
+const DEFAULT_CATS = [
+  { id: 'food', name: '食費', icon: '🍙' },
+  { id: 'daily', name: '日用品', icon: '🧴' },
+  { id: 'fun', name: '趣味', icon: '⭐' },
+  { id: 'social', name: '交際費', icon: '🍻' },
+];
+// 最初の版にだけあったカテゴリ。記録があるときだけ引き継ぐ
+const OLD_CATS = {
+  transport: { name: '交通費', icon: '🚃' }, clothes: { name: '衣服・美容', icon: '👕' },
+  fixed: { name: '固定費', icon: '🏠' }, other: { name: 'その他', icon: '📦' },
+};
 
 const $ = (id) => document.getElementById(id);
 const yen = (n) => (n < 0 ? '-' : '') + '¥' + Math.abs(n).toLocaleString('ja-JP');
-const pad = (n) => String(n).padStart(2, '0');
-const toDateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => toDateStr(new Date());
-const thisMonth = () => today().slice(0, 7);
-const category = (id) => CATEGORIES.find((c) => c.id === id) || CATEGORIES[CATEGORIES.length - 1];
-const sum = (list) => list.reduce((t, e) => t + e.amount, 0);
-const inMonth = (m) => data.entries.filter((e) => e.date.startsWith(m));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const shortDate = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
+const weekday = (s) => '日月火水木金土'[toDate(s).getDay()];
+const monthName = (ym) => `${Number(ym.slice(0, 4))}年${Number(ym.slice(5))}月`;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
 }
+const line = (left, right, cls = '') =>
+  el('div', { className: `line ${cls}` }, el('span', { textContent: left }), el('span', { textContent: right }));
+const note = (text) => el('p', { className: 'note', textContent: text });
 
-// 全角数字・カンマ・¥ を許容して整数にする。不正なら null
+// 全角数字・カンマ・¥ を許容して整数にする。空欄は 0、不正なら null
 function parseAmount(text) {
   const s = text.normalize('NFKC').replace(/[,\s¥円]/g, '');
+  if (!s) return 0;
   return /^\d+$/.test(s) && s.length <= MAX_DIGITS ? Number(s) : null;
 }
-
-/* ---------- 保存 ---------- */
-function isValidDate(s) {
-  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const [y, m, d] = s.split('-').map(Number);
-  return toDateStr(new Date(y, m - 1, d)) === s;
+function parseDay(text) {
+  const n = parseAmount(text);
+  return n >= 1 && n <= 31 ? n : null;
 }
-function normalize(raw) {
-  if (!raw || !Array.isArray(raw.entries)) throw new Error('形式が違います');
-  const entries = raw.entries.map((e) => {
-    if (!e || !Number.isSafeInteger(e.amount) || e.amount <= 0 || !isValidDate(e.date)) {
-      throw new Error('壊れた記録があります');
-    }
-    return {
-      id: String(e.id || newId()), amount: e.amount, category: category(e.category).id,
-      date: e.date, memo: String(e.memo || ''), created: Number(e.created) || 0,
-    };
-  });
+
+/* ---------- データ ---------- */
+const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && toDateStr(toDate(s)) === s;
+const isMonth = (s) => typeof s === 'string' && /^20\d{2}-(0[1-9]|1[0-2])$/.test(s);
+const money = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : 0);
+const dayNum = (n, fallback) => (Number.isInteger(n) && n >= 1 && n <= 31 ? n : fallback);
+const payId = (p) => (CARD_IDS.includes(p) ? p : 'cash');
+
+function emptyData() {
+  return normalize({ v: 2, entries: [] });
+}
+function normalizeCard(c, fallback) {
+  return { name: String(c?.name || fallback.name), close: dayNum(c?.close, fallback.close), payDay: dayNum(c?.payDay, fallback.payDay) };
+}
+function normalizeFixed(f) {
   return {
-    budget: Number.isSafeInteger(raw.budget) && raw.budget > 0 ? raw.budget : 0,
-    entries,
-    lastBackup: isValidDate(raw.lastBackup) ? raw.lastBackup : '',
+    id: String(f.id || newId()), name: String(f.name || '固定費'), amount: money(f.amount), pay: payId(f.pay),
+    day: dayNum(f.day, 0), start: isMonth(f.start) ? f.start : '', end: isMonth(f.end) ? f.end : '',
   };
 }
+// 読み込んだものを必ずこの形にそろえる。記録が壊れていれば例外にする
+function normalize(raw) {
+  if (!raw || !Array.isArray(raw.entries)) throw new Error('形式が違います');
+  if (raw.v !== 2) raw = migrate(raw);
+  const entries = raw.entries.map((e) => {
+    if (!e || !Number.isSafeInteger(e.amount) || e.amount <= 0 || !isDate(e.date)) throw new Error('壊れた記録があります');
+    return {
+      id: String(e.id || newId()), amount: e.amount, category: String(e.category || ''), pay: payId(e.pay),
+      date: e.date, memo: String(e.memo || ''), created: Number(e.created) || 0,
+      ...(e.fixed ? { fixed: String(e.fixed), name: String(e.name || '固定費') } : {}),
+    };
+  });
+  const categories = (Array.isArray(raw.categories) ? raw.categories : DEFAULT_CATS)
+    .map((c) => ({ id: String(c.id), name: String(c.name), icon: String(c.icon || '🏷️'), hidden: !!c.hidden }));
+  const plans = {};
+  for (const [k, p] of Object.entries(raw.plans || {})) {
+    if (!isMonth(k)) continue;
+    plans[k] = {
+      salary: money(p.salary), mode: p.mode === 'each' ? 'each' : 'sum', cash: money(p.cash),
+      card: money(p.card), card1: money(p.card1), card2: money(p.card2),
+      cats: Object.fromEntries(Object.entries(p.cats || {}).map(([id, n]) => [id, money(n)])),
+    };
+  }
+  return {
+    v: 2, entries, categories, plans,
+    fixed: (raw.fixed || []).map(normalizeFixed),
+    recorded: { ...raw.recorded },
+    bills: Object.fromEntries(Object.entries(raw.bills || {}).filter(([, n]) => Number.isSafeInteger(n) && n >= 0)),
+    cards: {
+      card1: normalizeCard(raw.cards?.card1, { name: 'カード1', close: 31, payDay: 27 }),
+      card2: normalizeCard(raw.cards?.card2, { name: 'カード2', close: 31, payDay: 27 }),
+    },
+    payday: dayNum(raw.payday, 25),
+    show: raw.show === 'sum' ? 'sum' : 'each',
+    lastPay: payId(raw.lastPay),
+    since: isDate(raw.since) ? raw.since : today(),
+    lastBackup: isDate(raw.lastBackup) ? raw.lastBackup : '',
+  };
+}
+// 最初の版のデータ。支払い方法が無かったので現金として引き継ぐ
+function migrate(old) {
+  const entries = old.entries.map((e) => ({ ...e, pay: 'cash', category: e.category === 'eatout' ? 'food' : e.category }));
+  const used = new Set(entries.map((e) => e.category));
+  const kept = Object.entries(OLD_CATS).filter(([id]) => used.has(id)).map(([id, c]) => ({ id, ...c }));
+  const dates = entries.filter((e) => e.created).map((e) => toDateStr(new Date(e.created))).sort();
+  return { v: 2, entries, categories: [...DEFAULT_CATS, ...kept], since: dates[0], lastBackup: old.lastBackup };
+}
 function load() {
-  const text = localStorage.getItem(KEY);
-  if (!text) return { budget: 0, entries: [], lastBackup: '' };
+  const key = localStorage.getItem(KEY) ? KEY : OLD_KEY; // 旧データは消さずに残す
+  const text = localStorage.getItem(key);
+  if (!text) return emptyData();
   try {
     return normalize(JSON.parse(text));
   } catch {
-    // 読めないデータは上書きせず退避しておく
-    localStorage.setItem(`${KEY}.broken.${Date.now()}`, text);
+    localStorage.setItem(`${key}.broken.${Date.now()}`, text);
     setTimeout(() => toast('保存データを読み込めませんでした。バックアップから復元してください'));
-    return { budget: 0, entries: [], lastBackup: '' };
+    return emptyData();
   }
 }
 let data = load();
@@ -87,8 +138,23 @@ function commit(changes) {
   render();
   return true;
 }
+function recordFixed() {
+  const due = dueFixed(data, today());
+  if (!due.length) return 0;
+  const recorded = { ...data.recorded };
+  const added = due.map(({ f, ym, date }) => {
+    recorded[recordKey(f, ym)] = 1;
+    return { id: newId(), amount: f.amount, category: '', pay: f.pay, date, memo: '', created: Date.now(), fixed: f.id, name: f.name };
+  });
+  return commit({ entries: [...data.entries, ...added], recorded }) ? added.length : 0;
+}
 
-/* ---------- 通知 ---------- */
+const category = (id) => data.categories.find((c) => c.id === id) || { id, name: '未分類', icon: '🏷️' };
+const visibleCats = () => data.categories.filter((c) => !c.hidden);
+const payName = (p) => (p === 'cash' ? '現金' : data.cards[p].name);
+const payOptions = (cash = '現金') => [['cash', cash], ...CARD_IDS.map((id) => [id, data.cards[id].name])];
+
+/* ---------- 部品 ---------- */
 let toastTimer;
 function toast(message, undo) {
   const box = $('toast');
@@ -98,11 +164,56 @@ function toast(message, undo) {
   button.onclick = () => { box.hidden = true; undo(); };
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, undo ? 5000 : 3000);
+  toastTimer = setTimeout(() => { box.hidden = true; }, undo ? 5000 : 3500);
+}
+function segment(box, options, value, onPick) {
+  box.replaceChildren(...options.map(([id, label]) => {
+    const b = el('button', { type: 'button', textContent: label, onclick: () => onPick(id) });
+    b.setAttribute('aria-pressed', String(id === value));
+    return b;
+  }));
+}
+function categoryButtons(box, list, value, onPick) {
+  box.replaceChildren(...list.map((c) => {
+    const b = el('button', { type: 'button', onclick: () => onPick(c) }, el('span', { textContent: c.icon }), c.name);
+    if (value !== null) b.setAttribute('aria-pressed', String(c.id === value));
+    return b;
+  }));
+}
+function pager(box, title, detail, onStep, canNext = true) {
+  const next = el('button', { textContent: '›', disabled: !canNext, onclick: () => onStep(1) });
+  const prev = el('button', { textContent: '‹', onclick: () => onStep(-1) });
+  prev.setAttribute('aria-label', '前へ');
+  next.setAttribute('aria-label', '次へ');
+  box.replaceChildren(prev, el('div', {}, el('strong', { textContent: title }), el('span', { className: 'label', textContent: detail })), next);
+}
+const periodText = (p) => periodRange(p).map(shortDate).join('〜');
+function progress(used, budget) {
+  const bar = el('div', { className: `bar${used > budget ? ' full' : ''}` }, el('i'));
+  bar.firstChild.style.width = `${budget > 0 ? Math.min(100, (used / budget) * 100) : used > 0 ? 100 : 0}%`;
+  return bar;
+}
+const restText = (rest) => (rest < 0 ? `${yen(-rest)} オーバー` : `残り ${yen(rest)}`);
+// 金額欄をまとめて読む。1つでも不正なら null
+function readMoney(ids) {
+  const out = {};
+  for (const id of ids) {
+    out[id] = parseAmount($(id).value);
+    if (out[id] === null) {
+      $(id).focus();
+      return null;
+    }
+  }
+  return out;
+}
+const badMoney = () => alert(`金額は${MAX_DIGITS}桁以内の数字で入力してください`);
+function onSubmit(id, handler) {
+  $(id).querySelector('form').onsubmit = (event) => { event.preventDefault(); handler(); };
 }
 
 /* ---------- 入力 ---------- */
 let digits = '';
+let pinned = false;
 
 function press(key) {
   if (key === '⌫') digits = digits.slice(0, -1);
@@ -112,78 +223,78 @@ function press(key) {
 function add(cat) {
   if (!digits) return toast('先に金額を入力してください');
   const entry = {
-    id: newId(), amount: Number(digits), category: cat.id,
-    date: $('add-date').value || today(), memo: '', created: Date.now(),
+    id: newId(), amount: Number(digits), category: cat.id, pay: data.lastPay,
+    date: $('add-date').value || today(), memo: $('add-memo').value.trim(), created: Date.now(),
   };
   if (!commit({ entries: [...data.entries, entry] })) return;
   digits = '';
-  $('add-date').value = today();
+  $('add-memo').value = '';
+  if (!pinned) $('add-date').value = today();
   renderAmount();
-  toast(`${cat.name} ${yen(entry.amount)} を記録しました`, () =>
+  toast(`${cat.name} ${yen(entry.amount)}(${payName(entry.pay)})を記録`, () =>
     commit({ entries: data.entries.filter((e) => e.id !== entry.id) }));
 }
-function categoryButtons(onPick) {
-  return CATEGORIES.map((c) => {
-    const b = el('button', { type: 'button', onclick: () => onPick(c) }, el('span', { textContent: c.icon }), c.name);
-    b.dataset.id = c.id;
-    return b;
-  });
+function togglePin() {
+  pinned = !pinned;
+  $('pin').setAttribute('aria-pressed', String(pinned));
+  if (!pinned) $('add-date').value = today();
 }
-
 function renderAmount() {
   $('amount').textContent = yen(Number(digits));
   $('amount').classList.toggle('empty', !digits);
 }
-function renderSummary() {
-  const spent = sum(inMonth(thisMonth()));
-  const { budget } = data;
-  const value = $('sum-value');
-  $('sum-bar').hidden = !budget;
-  value.classList.toggle('over', budget > 0 && spent > budget);
-  if (!budget) {
-    $('sum-label').textContent = '今月の支出';
-    value.textContent = yen(spent);
-    $('sum-detail').textContent = '「設定」で予算を決めると、残りが表示されます';
-    return;
-  }
-  const rest = budget - spent;
-  const now = new Date();
-  const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  $('sum-label').textContent = rest < 0 ? '今月の予算オーバー' : '今月の残り';
-  value.textContent = yen(Math.abs(rest));
-  $('sum-bar').classList.toggle('full', rest < 0);
-  $('sum-bar').firstElementChild.style.width = `${Math.min(100, (spent / budget) * 100)}%`;
-  $('sum-detail').textContent = `支出 ${yen(spent)} / 予算 ${yen(budget)}`
-    + (rest > 0 ? `・1日 ${yen(Math.floor(rest / daysLeft))}` : '');
+function budgetOf(period) {
+  const plan = planFor(data, period);
+  const fixed = periodFixed(data, period, today());
+  return { plan, fixed, calc: computePlan(plan, fixed), used: usage(data, period) };
+}
+const hasPlan = (plan) => plan.cash + plan.card + plan.card1 + plan.card2 > 0;
+
+function renderAdd() {
+  segment($('add-pay'), payOptions(), data.lastPay, (id) => commit({ lastPay: id }));
+  categoryButtons($('add-cats'), visibleCats(), null, add);
+
+  const now = today();
+  const period = periodOf(now);
+  const { plan, calc, used } = budgetOf(period);
+  const ready = hasPlan(plan);
+  const rest = calc.variable.all - used.all;
+  $('sum-label').textContent = ready ? `変動費の${rest < 0 ? '予算オーバー' : '残り'}(〜${shortDate(periodRange(period)[1])})` : '今月の変動費';
+  $('sum-value').textContent = yen(ready ? Math.abs(rest) : used.all);
+  $('sum-value').classList.toggle('over', ready && rest < 0);
+  $('sum-bar').replaceWith(Object.assign(progress(used.all, calc.variable.all), { id: 'sum-bar', hidden: !ready }));
+  const parts = [];
+  if (ready) {
+    const part = (label, n) => parts.push(el('span', {}, `${label} `, el('b', { textContent: yen(n), className: n < 0 ? 'over' : '' })));
+    part('現金', calc.variable.cash - used.cash);
+    if (data.show === 'each' && plan.mode === 'each') {
+      for (const id of CARD_IDS) part(payName(id), calc.variable[id] - used[id]);
+    } else part('カード', calc.variable.card - used.card);
+    part('1日', pace(rest, period, now).perDay);
+  } else parts.push('「予算管理」で予算を決めると、残りが表示されます');
+  $('sum-split').replaceChildren(...parts);
 }
 
 /* ---------- 履歴 ---------- */
-let month = thisMonth();
-
-function shiftMonth(step) {
-  const [y, m] = month.split('-').map(Number);
-  month = toDateStr(new Date(y, m - 1 + step, 1)).slice(0, 7);
-  renderList();
-}
-function lastMonth() {
-  return data.entries.reduce((m, e) => (e.date.slice(0, 7) > m ? e.date.slice(0, 7) : m), thisMonth());
-}
-const line = (left, right, cls = '') =>
-  el('div', { className: `line ${cls}` }, el('span', { textContent: left }), el('span', { textContent: right }));
+let listPeriod = periodOf(today());
 
 function renderList() {
-  const [y, m] = month.split('-').map(Number);
-  $('month-name').textContent = `${y}年${m}月`;
-  $('next').disabled = month >= lastMonth();
+  const last = data.entries.reduce((m, e) => (periodOf(e.date) > m ? periodOf(e.date) : m), periodOf(today()));
+  pager($('list-month'), monthName(listPeriod), periodText(listPeriod), (n) => {
+    listPeriod = addMonths(listPeriod, n);
+    renderList();
+  }, listPeriod < last);
 
-  const entries = inMonth(month).sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
-  const totals = CATEGORIES
-    .map((c) => ({ c, total: sum(entries.filter((e) => e.category === c.id)) }))
-    .filter((t) => t.total > 0)
-    .sort((a, b) => b.total - a.total);
+  const entries = data.entries.filter((e) => within(e.date, periodRange(listPeriod)))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.created - a.created);
+  const variable = entries.filter((e) => !e.fixed);
+  const totals = data.categories.map((c) => ({ c, total: sum(variable.filter((e) => e.category === c.id)) }))
+    .filter((t) => t.total > 0).sort((a, b) => b.total - a.total);
   $('breakdown').replaceChildren(
     line('支出合計', yen(sum(entries)), 'total'),
-    ...totals.map(({ c, total }) => line(`${c.icon} ${c.name}`, yen(total))),
+    line('変動費', yen(sum(variable))),
+    ...totals.map(({ c, total }) => line(`${c.icon} ${c.name}`, yen(total), 'sub')),
+    line('固定費', yen(sum(entries) - sum(variable))),
   );
 
   const nodes = [];
@@ -191,71 +302,353 @@ function renderList() {
   for (const e of entries) {
     if (e.date !== day) {
       day = e.date;
-      const [yy, mm, dd] = day.split('-').map(Number);
-      const week = '日月火水木金土'[new Date(yy, mm - 1, dd).getDay()];
       nodes.push(el('div', { className: 'day' },
-        el('span', { textContent: `${mm}月${dd}日(${week})` }),
+        el('span', { textContent: `${shortDate(day)}(${weekday(day)})` }),
         el('span', { textContent: yen(sum(entries.filter((x) => x.date === e.date))) })));
     }
-    const c = category(e.category);
-    const name = el('span', { className: 'name' }, c.name);
-    if (e.memo) name.append(el('small', { textContent: e.memo }));
+    const c = e.fixed ? { icon: '📌', name: e.name } : category(e.category);
+    const detail = [payName(e.pay), e.fixed && '固定費', e.memo].filter(Boolean).join('・');
     nodes.push(el('button', { className: 'item', onclick: () => openEdit(e) },
-      el('span', { textContent: c.icon }), name, el('strong', { textContent: yen(e.amount) })));
+      el('span', { textContent: c.icon }),
+      el('span', { className: 'name' }, c.name, el('small', { textContent: detail })),
+      el('strong', { textContent: yen(e.amount) })));
   }
-  $('items').replaceChildren(...(nodes.length ? nodes : [el('p', { className: 'blank', textContent: 'この月の記録はありません' })]));
+  $('items').replaceChildren(...(nodes.length ? nodes : [el('p', { className: 'blank', textContent: 'この期間の記録はありません' })]));
 }
 
-/* ---------- 編集 ---------- */
 let editing = null;
-let editCat = '';
-
-function pickEditCat(id) {
-  editCat = id;
-  for (const b of $('edit-cats').children) b.setAttribute('aria-pressed', String(b.dataset.id === id));
-}
 function openEdit(entry) {
-  editing = entry.id;
+  editing = { ...entry };
+  $('edit-title').textContent = entry.fixed ? `固定費: ${entry.name}` : '記録の編集';
   $('edit-amount').value = entry.amount;
   $('edit-date').value = entry.date;
   $('edit-memo').value = entry.memo;
-  pickEditCat(entry.category);
+  renderEditChoices();
   $('edit').showModal();
 }
-function saveEdit(event) {
-  event.preventDefault();
+function renderEditChoices() {
+  const list = data.categories.filter((c) => !c.hidden || c.id === editing.category);
+  $('edit-cats').hidden = !!editing.fixed;
+  categoryButtons($('edit-cats'), list, editing.category, (c) => { editing.category = c.id; renderEditChoices(); });
+  segment($('edit-pay'), payOptions(), editing.pay, (id) => { editing.pay = id; renderEditChoices(); });
+}
+function saveEdit() {
   const amount = parseAmount($('edit-amount').value);
   if (!amount) return alert(`金額は1円以上、${MAX_DIGITS}桁以内の数字で入力してください`);
-  const patch = { amount, category: editCat, date: $('edit-date').value, memo: $('edit-memo').value.trim() };
-  const saved = commit({ entries: data.entries.map((e) => (e.id === editing ? { ...e, ...patch } : e)) });
+  const next = { ...editing, amount, date: $('edit-date').value, memo: $('edit-memo').value.trim() };
+  if (commit({ entries: data.entries.map((e) => (e.id === next.id ? next : e)) })) toast('変更を保存しました');
   $('edit').close();
-  if (saved) toast('変更を保存しました');
 }
 function deleteEdit() {
-  const removed = data.entries.find((e) => e.id === editing);
+  const removed = data.entries.find((e) => e.id === editing.id);
   $('edit').close();
-  if (removed && commit({ entries: data.entries.filter((e) => e.id !== editing) })) {
+  if (removed && commit({ entries: data.entries.filter((e) => e.id !== removed.id) })) {
     toast('削除しました', () => commit({ entries: [...data.entries, removed] }));
   }
 }
 
+/* ---------- 予算 ---------- */
+let planTab = 'budget';
+let planPeriod = periodOf(today());
+
+function budgetRow(title, used, budget, extra) {
+  const rest = budget - used;
+  return el('div', { className: 'budget' },
+    el('div', { className: 'row' }, el('span', { textContent: title }), el('b', { textContent: restText(rest), className: rest < 0 ? 'over' : '' })),
+    progress(used, budget),
+    el('div', { className: 'row detail' }, el('span', { textContent: `予算 ${yen(budget)}` }), el('span', { textContent: `使った ${yen(used)}` })),
+    ...(extra ? [el('div', { className: 'detail', textContent: extra })] : []));
+}
+function renderPlan() {
+  segment($('plan-tab'), [['budget', '予算'], ['bills', '引き落とし']], planTab, (id) => { planTab = id; renderPlan(); });
+  $('plan-budget').hidden = planTab !== 'budget';
+  $('plan-bills').hidden = planTab !== 'bills';
+  renderBudget();
+  renderBills();
+}
+function renderBudget() {
+  const now = today();
+  const current = periodOf(now) === planPeriod;
+  pager($('plan-month'), monthName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderBudget(); });
+  const { plan, fixed, calc, used } = budgetOf(planPeriod);
+  const decide = el('button', { className: 'btn primary', textContent: hasPlan(plan) ? '予算を変更' : '予算を決める', onclick: openPlan });
+  $('plan-cats').hidden = $('plan-calc').hidden = !hasPlan(plan);
+  if (!hasPlan(plan)) {
+    $('plan-pay').replaceChildren(el('h2', { textContent: '予算はまだ決まっていません' }),
+      note('先に「設定」で固定費を登録しておくと、使えるお金を正しく計算できます。'), decide);
+    return;
+  }
+
+  const toggle = el('div', { className: 'seg' });
+  segment(toggle, [['sum', 'カードは合計だけ'], ['each', 'カードごとも表示']], data.show, (id) => commit({ show: id }));
+  const each = data.show !== 'each' ? [] : CARD_IDS.map((id) => (plan.mode === 'each'
+    ? budgetRow(`└ ${payName(id)}`, used[id], calc.variable[id])
+    : line(`└ ${payName(id)}`, `使った ${yen(used[id])}`, 'sub')));
+  $('plan-pay').replaceChildren(
+    el('h2', { textContent: '支払い方法ごとの変動費' }),
+    budgetRow('全体', used.all, calc.variable.all),
+    budgetRow('現金', used.cash, calc.variable.cash),
+    budgetRow('カード合計', used.card, calc.variable.card),
+    ...each, toggle);
+
+  const rows = data.categories.filter((c) => plan.cats[c.id] || used.cat(c.id) || !c.hidden).map((c) => {
+    const budget = plan.cats[c.id] || 0;
+    const p = pace(budget - used.cat(c.id), planPeriod, now);
+    return budgetRow(`${c.icon} ${c.name}`, used.cat(c.id), budget,
+      current && budget > used.cat(c.id) ? `今週あと ${yen(p.week)}・1日 ${yen(p.perDay)}` : '');
+  });
+  $('plan-cats').replaceChildren(el('h2', { textContent: 'カテゴリごとの変動費' }), ...rows);
+  $('plan-calc').replaceChildren(el('h2', { textContent: '予算の内訳' }), ...stepOne(plan, fixed, calc), ...stepTwo(plan, fixed, calc), ...stepThree(calc), decide);
+}
+const balance = (n, over, left) => (n < 0
+  ? Object.assign(line(over, yen(-n)), { className: 'line over' })
+  : line(n ? left : '過不足なし', n ? yen(n) : '✓'));
+const stepOne = (plan, fixed, calc) => [
+  line('給料', yen(plan.salary)),
+  line('現金・口座払いの固定費', `- ${yen(fixed.cash)}`),
+  line('配れるお金', yen(calc.distributable), 'total rule'),
+];
+function stepTwo(plan, fixed, calc) {
+  const cards = plan.mode === 'each'
+    ? CARD_IDS.flatMap((id) => [
+      line(payName(id), yen(plan[id])),
+      line(`うち固定費 ${yen(fixed[id])}`, `変動費 ${yen(calc.variable[id])}`, 'sub'),
+    ])
+    : [line('カード合計', yen(calc.card)), line(`うち固定費 ${yen(calc.cardFixed)}`, `変動費 ${yen(calc.variable.card)}`, 'sub')];
+  return [line('現金', yen(plan.cash)), ...cards, balance(calc.undistributed, '配りすぎ', '配り残し'),
+    line('変動費に使える額', yen(calc.variable.all), 'total rule')];
+}
+const stepThree = (calc) => [line('カテゴリ予算の合計', yen(calc.catTotal)), balance(calc.unassigned, '分けすぎ', '分け残し')];
+
+let planMode = 'sum';
+const MONEY_FIELDS = ['salary', 'cash', 'card', 'card1', 'card2'];
+function openPlan() {
+  const plan = planFor(data, planPeriod);
+  planMode = plan.mode;
+  $('plan-title').textContent = `${monthName(planPeriod)}からの予算`;
+  for (const k of MONEY_FIELDS) $(`p-${k}`).value = plan[k] || '';
+  for (const id of CARD_IDS) $(`p-${id}-name`).textContent = payName(id);
+  const cats = data.categories.filter((c) => !c.hidden || plan.cats[c.id]);
+  $('p-cats').replaceChildren(...cats.map((c) => el('label', { className: 'field' }, `${c.icon} ${c.name}`,
+    Object.assign(el('input', { id: `p-cat-${c.id}`, type: 'text', inputMode: 'numeric', autocomplete: 'off', value: plan.cats[c.id] || '' })))));
+  renderPlanForm();
+  $('plan').showModal();
+  $('plan').scrollTop = 0;
+}
+const catInputs = () => [...$('p-cats').querySelectorAll('input')].map((i) => i.id);
+function readPlan(strict) {
+  const ids = [...MONEY_FIELDS.map((k) => `p-${k}`), ...catInputs()];
+  if (strict && !readMoney(ids)) return null;
+  const val = (id) => parseAmount($(id).value) || 0;
+  const plan = { mode: planMode, cats: Object.fromEntries(catInputs().map((id) => [id.slice(6), val(id)]).filter(([, n]) => n)) };
+  for (const k of MONEY_FIELDS) plan[k] = val(`p-${k}`);
+  return plan;
+}
+function setPlanMode(mode) {
+  const plan = readPlan(false);
+  if (mode === planMode) return;
+  if (mode === 'sum') $('p-card').value = plan.card1 + plan.card2 || '';
+  else if (plan.card1 + plan.card2 !== plan.card) { // 合計が変わっていれば1枚目に寄せ、合計を保つ
+    $('p-card1').value = plan.card || '';
+    $('p-card2').value = '';
+  }
+  planMode = mode;
+  renderPlanForm();
+}
+function renderPlanForm() {
+  const plan = readPlan(false);
+  const fixed = periodFixed(data, planPeriod, today());
+  const calc = computePlan(plan, fixed);
+  segment($('p-mode'), [['sum', '2枚合算で決める'], ['each', 'カードごとに決める']], planMode, setPlanMode);
+  $('p-card-field').hidden = planMode === 'each';
+  $('p-each').hidden = planMode !== 'each';
+  $('p-step1').replaceChildren(...stepOne(plan, fixed, calc));
+  $('p-step2').replaceChildren(...stepTwo(plan, fixed, calc));
+  $('p-step3').replaceChildren(...stepThree(calc));
+}
+function savePlan() {
+  const plan = readPlan(true);
+  if (!plan) return badMoney();
+  if (commit({ plans: { ...data.plans, [planPeriod]: plan } })) toast('予算を保存しました');
+  $('plan').close();
+}
+
+/* ---------- 引き落とし ---------- */
+let cycleMonth = null; // null なら次の引き落としを払う給料
+
+const billState = (b) => (b.manual ? '請求額を入力済み' : b.closed ? '締め済み' : 'まだ増えます');
+function billButton(b) {
+  const detail = `${shortDate(b.payDate)}(${weekday(b.payDate)}) 引き落とし・${billState(b)}`;
+  const name = el('span', { className: 'name' }, payName(b.cardId), el('small', { textContent: detail }));
+  if (b.partial) name.append(el('small', { className: 'over', textContent: '使い始める前の利用分は未入力です' }));
+  return el('button', { className: 'item', onclick: () => openBill(b) }, name, el('strong', { textContent: yen(b.amount) }));
+}
+function renderBills() {
+  const now = today();
+  const ym = cycleMonth || nextCycleMonth(data, now);
+  const c = salaryCycle(data, ym, now);
+  pager($('cycle-month'), `${shortDate(c.range[0])}(${weekday(c.range[0])})の給料`, `次の給料日の前日 ${shortDate(c.range[1])} まで`,
+    (n) => { cycleMonth = addMonths(ym, n); renderBills(); });
+  const result = c.salary
+    ? [line('給料', yen(c.salary)), line('カードの引き落とし', `- ${yen(sum(c.bills))}`), line('現金・口座払いの固定費', `- ${yen(sum(c.fixed))}`),
+      Object.assign(line(c.rest < 0 ? '足りない額' : '手元に残るお金', yen(Math.abs(c.rest))), { className: `line total rule${c.rest < 0 ? ' over' : ''}` }),
+      ...(c.cashBudget ? [line(`現金の予算 ${yen(c.cashBudget)} を取ると`, c.rest < c.cashBudget ? `${yen(c.cashBudget - c.rest)} 不足` : `余り ${yen(c.rest - c.cashBudget)}`, 'sub')] : [])]
+    : [note('「予算」で給料を入れると、この給料で足りるかを計算します。')];
+  $('cycle').replaceChildren(el('h2', { textContent: 'この給料から払うもの' }), ...c.bills.map(billButton),
+    ...c.fixed.map((f) => line(`${shortDate(f.date)} ${f.name}`, yen(f.amount), 'sub')), ...result);
+
+  const nodes = CARD_IDS.map((id) => {
+    const open = bill(data, id, closingMonth(data.cards[id], now), now);
+    return [open, line(`${payName(id)}(${open.range.map(shortDate).join('〜')})`, yen(open.amount)),
+      line(`${shortDate(open.payDate)}(${weekday(open.payDate)}) 引き落とし・あと${daysBetween(now, open.payDate)}日`, '', 'sub')];
+  });
+  $('upcoming').replaceChildren(el('h2', { textContent: '今使うと入る請求(固定費の予定を含む)' }), ...nodes.flatMap(([, ...n]) => n),
+    line('2枚の合計', yen(nodes.reduce((t, [b]) => t + b.amount, 0)), 'total rule'));
+}
+let billOpen = null;
+function openBill(b) {
+  billOpen = b;
+  $('bill-title').textContent = `${payName(b.cardId)} ${shortDate(b.payDate)} 引き落とし`;
+  $('bill-info').replaceChildren(line('利用期間', b.range.map(shortDate).join('〜')), line('アプリの記録から', yen(b.recorded)));
+  $('b-amount').value = b.manual ? b.amount : '';
+  $('bill').showModal();
+}
+function saveBill() {
+  const text = $('b-amount').value.trim();
+  const n = parseAmount(text);
+  if (n === null) return badMoney();
+  const bills = { ...data.bills };
+  if (text) bills[billOpen.key] = n; else delete bills[billOpen.key];
+  if (commit({ bills })) toast('保存しました');
+  $('bill').close();
+}
+
 /* ---------- 設定 ---------- */
 function renderSettings() {
-  $('budget').value = data.budget || '';
+  const total = sum(data.fixed.filter((f) => !f.end || f.end >= monthOf(today())));
+  $('set-fixed').replaceChildren(...data.fixed.map((f) => {
+    const detail = f.amount && f.day
+      ? [`毎月${f.day === 31 ? '末' : f.day}日`, f.pay === 'cash' ? '現金・口座' : payName(f.pay),
+        f.end && `${monthName(f.end)}で終了 → 翌月から +${yen(f.amount)}`].filter(Boolean).join('・')
+      : '金額・支払日が未入力です';
+    return el('button', { className: 'item', onclick: () => openFixed(f) },
+      el('span', { className: 'name' }, f.name, el('small', { textContent: detail, className: f.amount && f.day ? '' : 'over' })), el('strong', { textContent: yen(f.amount) }));
+  }), line('毎月の合計', yen(total), 'total'));
+  $('set-cats').replaceChildren(...data.categories.map((c) => el('button', { className: 'item', onclick: () => openCat(c) },
+    el('span', { textContent: c.icon }), el('span', { className: 'name' }, c.name, ...(c.hidden ? [el('small', { textContent: '非表示' })] : [])), '›')));
+  const day = (n) => (n === 31 ? '末' : `${n}`);
+  $('set-cards').replaceChildren(el('button', { className: 'item', onclick: openCards }, el('span', { className: 'name' },
+    ...CARD_IDS.map((id) => el('div', {}, payName(id), el('small', { textContent: `${day(data.cards[id].close)}日締め・翌月${day(data.cards[id].payDay)}日払い` }))),
+    el('div', {}, '給料日', el('small', { textContent: `毎月${day(data.payday)}日` }))), '›'));
   $('last-backup').textContent = `前回の書き出し: ${data.lastBackup ? data.lastBackup.replaceAll('-', '/') : 'まだありません'}`;
 }
-function saveBudget(event) {
-  event.preventDefault();
-  const text = $('budget').value.trim();
-  const budget = text ? parseAmount(text) : 0;
-  if (budget === null) return toast(`${MAX_DIGITS}桁以内の数字で入力してください`);
-  document.activeElement.blur();
-  if (commit({ budget })) toast(budget ? '予算を保存しました' : '予算を解除しました');
+
+let fixedEdit = null;
+const KINDS = [['none', '終わりなし'], ['count', '残り回数'], ['balance', '残高']];
+// 次に支払う月(今日までの分は支払い済みとみなす)。残り回数はここから数える
+function nextFixedMonth(f) {
+  let ym = f.start;
+  while (dayIn(ym, f.day) <= today()) ym = addMonths(ym, 1);
+  return ym;
 }
+function openFixed(f) {
+  fixedEdit = f ? { ...f } : { id: newId(), pay: 'cash', isNew: true };
+  fixedEdit.kind = f?.end ? 'count' : 'none';
+  $('fixed-title').textContent = f ? '固定費の編集' : '固定費を追加';
+  $('f-name').value = f?.name || '';
+  $('f-amount').value = f?.amount || '';
+  $('f-day').value = f?.day || '';
+  $('f-start').value = f?.start || monthOf(today());
+  $('f-left').value = f?.end ? Math.max(0, monthsBetween(nextFixedMonth(f), f.end) + 1) : '';
+  $('f-delete').hidden = !f;
+  renderFixedForm();
+  $('fixed').showModal();
+}
+function renderFixedForm() {
+  segment($('f-pay'), payOptions('現金・口座'), fixedEdit.pay, (id) => { fixedEdit.pay = id; renderFixedForm(); });
+  segment($('f-kind'), KINDS, fixedEdit.kind, (id) => {
+    if (id !== fixedEdit.kind) $('f-left').value = '';
+    fixedEdit.kind = id;
+    renderFixedForm();
+  });
+  $('f-left-field').hidden = fixedEdit.kind === 'none';
+  $('f-left-label').textContent = fixedEdit.kind === 'balance' ? '今の残高(利息は含まないので終わる月は目安)' : 'これから払う残り回数';
+}
+function saveFixed() {
+  const amount = parseAmount($('f-amount').value);
+  const day = parseDay($('f-day').value);
+  const start = $('f-start').value;
+  const left = parseAmount($('f-left').value);
+  if (!amount) return alert('毎月の金額を数字で入力してください');
+  if (!day) return alert('支払日を1〜31で入力してください');
+  if (!isMonth(start)) return alert('記録を始める月を選んでください');
+  const next = { id: fixedEdit.id, name: $('f-name').value.trim() || '固定費', amount, pay: fixedEdit.pay, day, start, end: '' };
+  if (fixedEdit.kind !== 'none') {
+    const count = fixedEdit.kind === 'balance' ? Math.ceil((left || 0) / amount) : left;
+    if (left === null || count > 600 || (count < 1 && !fixedEdit.end)) return alert('残りを正しい数字で入力してください');
+    next.end = addMonths(nextFixedMonth(next), count - 1);
+  }
+  const fixed = fixedEdit.isNew ? [...data.fixed, next] : data.fixed.map((f) => (f.id === next.id ? next : f));
+  if (commit({ fixed })) {
+    const n = recordFixed();
+    toast(n ? `保存しました。支払日を過ぎた${n}件を記録しました` : '保存しました');
+  }
+  $('fixed').close();
+}
+function deleteFixed() {
+  const before = data.fixed;
+  $('fixed').close();
+  if (commit({ fixed: before.filter((f) => f.id !== fixedEdit.id) })) toast('削除しました(記録済みの分は残ります)', () => commit({ fixed: before }));
+}
+
+let catEdit = null;
+function openCat(c) {
+  catEdit = c || null;
+  $('cat-title').textContent = c ? 'カテゴリの編集' : 'カテゴリを追加';
+  $('c-name').value = c?.name || '';
+  $('c-icon').value = c?.icon || '';
+  $('c-up').hidden = $('c-hide').hidden = !c;
+  $('c-hide').textContent = c?.hidden ? '表示する' : '非表示';
+  $('cat').showModal();
+}
+function saveCat(changes = {}) {
+  const c = { id: newId(), hidden: false, ...catEdit, name: $('c-name').value.trim() || '名称なし', icon: $('c-icon').value.trim() || '🏷️', ...changes };
+  commit({ categories: catEdit ? data.categories.map((x) => (x.id === c.id ? c : x)) : [...data.categories, c] });
+  $('cat').close();
+}
+function moveCatUp() {
+  const list = [...data.categories];
+  const i = list.findIndex((c) => c.id === catEdit.id);
+  if (i < 1) return;
+  [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  commit({ categories: list });
+  toast('1つ前へ移動しました');
+}
+
+function openCards() {
+  const input = (id, label, value, numeric) => el('label', { className: 'field' }, label,
+    el('input', { id, type: 'text', value, inputMode: numeric ? 'numeric' : 'text', maxLength: numeric ? 2 : 10, autocomplete: 'off' }));
+  $('cards-fields').replaceChildren(...CARD_IDS.flatMap((id, i) => [
+    input(`k-${id}-name`, `カード${i + 1}の名前`, data.cards[id].name, false),
+    el('div', { className: 'two' }, input(`k-${id}-close`, '締め日', data.cards[id].close, true), input(`k-${id}-pay`, '翌月の引き落とし日', data.cards[id].payDay, true)),
+  ]));
+  $('k-payday').value = data.payday;
+  $('cards').showModal();
+}
+function saveCards() {
+  const cards = {};
+  for (const [i, id] of CARD_IDS.entries()) {
+    cards[id] = { name: $(`k-${id}-name`).value.trim() || `カード${i + 1}`, close: parseDay($(`k-${id}-close`).value), payDay: parseDay($(`k-${id}-pay`).value) };
+  }
+  const day = parseDay($('k-payday').value);
+  if (!day || CARD_IDS.some((id) => !cards[id].close || !cards[id].payDay)) return alert('日にちは1〜31で入力してください');
+  if (commit({ cards, payday: day })) toast('保存しました');
+  $('cards').close();
+}
+
+/* ---------- 書き出し・読み込み ---------- */
 async function exportData() {
-  const { budget, entries } = data;
-  const file = new File([JSON.stringify({ app: 'kakeibo', budget, entries }, null, 1)],
-    `kakeibo-${today()}.json`, { type: 'application/json' });
+  const file = new File([JSON.stringify({ app: 'kakeibo', ...data }, null, 1)], `kakeibo-${today()}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
@@ -270,36 +663,52 @@ async function exportData() {
   }
   commit({ lastBackup: today() });
 }
+// 初期設定ファイル: 記録と予算はそのまま、カード・カテゴリ・固定費の項目だけ取り込む
+function applySettings(raw) {
+  const cats = raw.categories || [];
+  const names = new Set(data.fixed.map((f) => f.name));
+  const ids = new Set(cats.map((c) => c.id));
+  const next = normalize({
+    ...data,
+    cards: raw.cards || data.cards,
+    payday: raw.payday || data.payday,
+    categories: [...cats.map((c) => ({ ...data.categories.find((x) => x.id === c.id), ...c })), ...data.categories.filter((c) => !ids.has(c.id))],
+    fixed: [...data.fixed, ...(raw.fixed || []).filter((f) => !names.has(f.name))],
+  });
+  if (commit(next)) toast('初期設定を取り込みました');
+}
 async function importData(event) {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  let next;
   try {
-    next = normalize(JSON.parse(await file.text()));
+    const raw = JSON.parse(await file.text());
+    if (raw?.type === 'kakeibo-settings') return applySettings(raw);
+    const next = normalize(raw);
+    if (!confirm(`今の記録 ${data.entries.length}件 と予算・設定を、バックアップの内容(${next.entries.length}件)に置き換えます。よろしいですか?`)) return;
+    if (commit(next)) toast('復元しました');
   } catch {
-    return toast('このファイルは家計簿のバックアップとして読み込めません');
+    return toast('このファイルは家計簿のデータとして読み込めません');
   }
-  if (!confirm(`今の記録 ${data.entries.length}件 を、バックアップの ${next.entries.length}件 に置き換えます。よろしいですか?`)) return;
-  if (commit({ budget: next.budget, entries: next.entries })) toast('復元しました');
+  recordFixed();
 }
 
 /* ---------- 画面 ---------- */
+const VIEWS = { add: renderAdd, list: renderList, plan: renderPlan, set: renderSettings };
 let view = 'add';
+function render() {
+  VIEWS[view]();
+}
 function show(name) {
   view = name;
-  for (const v of ['add', 'list', 'set']) $(`view-${v}`).hidden = v !== name;
+  for (const v of Object.keys(VIEWS)) $(`view-${v}`).hidden = v !== name;
   for (const b of document.querySelectorAll('nav button')) {
     if (b.dataset.view === name) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
-  if (name === 'list') month = thisMonth();
+  listPeriod = planPeriod = periodOf(today());
+  cycleMonth = null;
   render();
-}
-function render() {
-  renderSummary();
-  renderList();
-  renderSettings();
 }
 
 $('toast').onclick = () => { $('toast').hidden = true; };
@@ -308,15 +717,23 @@ $('keys').append(...['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '�
   if (k === '⌫') b.setAttribute('aria-label', '1文字消す');
   return b;
 }));
-$('add-cats').append(...categoryButtons(add));
-$('edit-cats').append(...categoryButtons((c) => pickEditCat(c.id)));
 document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => show(b.dataset.view); });
-$('prev').onclick = () => shiftMonth(-1);
-$('next').onclick = () => shiftMonth(1);
-$('edit-form').onsubmit = saveEdit;
-$('edit-cancel').onclick = () => $('edit').close();
+document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => b.closest('dialog').close(); });
+$('pin').onclick = togglePin;
+$('add-memo').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
+onSubmit('edit', saveEdit);
+onSubmit('plan', savePlan);
+onSubmit('fixed', saveFixed);
+onSubmit('cat', () => saveCat());
+onSubmit('cards', saveCards);
+onSubmit('bill', saveBill);
+$('plan').oninput = renderPlanForm;
 $('edit-delete').onclick = deleteEdit;
-$('budget-form').onsubmit = saveBudget;
+$('f-delete').onclick = deleteFixed;
+$('c-hide').onclick = () => saveCat({ hidden: !catEdit.hidden });
+$('c-up').onclick = moveCatUp;
+$('add-fixed').onclick = () => openFixed(null);
+$('add-cat').onclick = () => openCat(null);
 $('export').onclick = exportData;
 $('import').onclick = () => $('file').click();
 $('file').onchange = importData;
@@ -326,18 +743,21 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Backspace') press('⌫');
 });
 
-// 日をまたいで開き直したときに、日付と残り予算を今日のものにする
+// 日をまたいで開き直したときに、日付・残り・固定費を今日のものにする
 let shownDay = today();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || shownDay === today()) return;
   shownDay = today();
-  $('add-date').value = shownDay;
-  render();
+  if (!pinned) $('add-date').value = shownDay;
+  recordFixed();
+  if (!document.querySelector('dialog[open]')) show(view);
 });
 
 $('add-date').value = today();
 renderAmount();
 show('add');
+commit({});
+recordFixed();
 
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

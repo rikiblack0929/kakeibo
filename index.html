@@ -43,55 +43,80 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 main { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; }
 h2 { font-size: 15px; margin: 0 0 10px; }
 
-/* 入力 */
-#view-add { display: flex; flex-direction: column; gap: 10px; }
-.summary { background: var(--card); border-radius: 14px; padding: 12px 16px; }
-.summary .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+/* 共通 */
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .label, .detail { color: var(--sub); font-size: 13px; }
-.remain { font-size: 24px; font-weight: 700; }
 .over { color: var(--danger); }
-.bar { height: 6px; border-radius: 3px; background: var(--line); margin: 8px 0 6px; overflow: hidden; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); margin: 7px 0 6px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .bar.full i { background: var(--danger); }
-.entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px; }
-.entry input { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 16px; min-height: 44px; }
-#amount { font-size: 40px; font-weight: 700; white-space: nowrap; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.seg button { min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 14px; padding: 2px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.card { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+.card .seg button { background: var(--bg); }
+.card .seg button[aria-pressed="true"] { background: var(--accent); }
+
+/* 入力 */
+#view-add { display: flex; flex-direction: column; gap: 8px; }
+.summary { background: var(--card); border-radius: 14px; padding: 9px 14px; }
+.remain { font-size: 23px; font-weight: 700; }
+.split { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--sub); }
+.split b { color: var(--text); }
+.split b.over { color: var(--danger); }
+.entry { display: flex; align-items: center; gap: 6px; }
+.entry input { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; font-size: 16px; min-height: 42px; min-width: 0; -webkit-appearance: none; appearance: none; }
+#add-memo { width: 100%; }
+#pin { min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; font-size: 12px; background: var(--card); white-space: nowrap; }
+#pin[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+#amount { flex: 1; text-align: right; font-size: 34px; font-weight: 700; white-space: nowrap; line-height: 1.1; }
 #amount.empty { color: var(--sub); }
-.cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.cats button { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 56px; padding: 6px 2px; font-size: 12px; }
-.cats span { display: block; font-size: 21px; line-height: 1.25; }
+.cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.cats button { background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 54px; padding: 4px 1px; font-size: 12px; overflow: hidden; }
+.cats span { display: block; font-size: 20px; line-height: 1.25; }
 .cats button:active, .keys button:active { background: var(--line); }
 .cats button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 700; }
 .keys { flex: 1 1 0; min-height: 194px; max-height: 306px; margin-top: auto; display: grid; grid-template: repeat(4, minmax(0, 1fr)) / repeat(3, 1fr); gap: 6px; }
 .keys button { background: var(--card); border-radius: 12px; font-size: 24px; }
 
-/* 履歴 */
-.month { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+/* 月送り・一覧 */
+.month { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; text-align: center; }
 .month button { width: 44px; height: 44px; font-size: 24px; color: var(--accent); }
 .month button:disabled { opacity: .3; }
-.month strong { font-size: 17px; }
-.card { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+.month strong { font-size: 17px; display: block; }
 .line { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 15px; }
-.line.total { font-weight: 700; font-size: 18px; }
+.line > :last-child { white-space: nowrap; }
+.line.total { font-weight: 700; font-size: 17px; }
+.line.sub { padding-left: 14px; font-size: 14px; color: var(--sub); }
+.line.rule { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; }
 .day { color: var(--sub); font-size: 13px; margin: 14px 4px 6px; display: flex; justify-content: space-between; }
-.item { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--card); border-radius: 12px; padding: 12px 14px; margin-bottom: 6px; min-height: 48px; }
+.item { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--card); border-radius: 12px; padding: 11px 14px; margin-bottom: 6px; min-height: 48px; }
+.card .item { background: var(--bg); }
 .item .name { flex: 1; min-width: 0; }
-.item small { display: block; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.blank { text-align: center; color: var(--sub); padding: 40px 0; }
+.item small { display: block; color: var(--sub); overflow-wrap: anywhere; }
+.blank { text-align: center; color: var(--sub); padding: 30px 0; }
+.budget { padding: 10px 0; border-top: 1px solid var(--line); }
+.budget:first-of-type { border-top: 0; }
+.budget b { font-size: 17px; }
 
 /* 設定・編集 */
-.field { display: block; margin-bottom: 14px; font-size: 13px; color: var(--sub); }
-.field input { display: block; width: 100%; margin-top: 5px; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 46px; -webkit-appearance: none; appearance: none; }
+.field { display: block; margin-bottom: 12px; font-size: 13px; color: var(--sub); }
+.field input, .field select { display: block; width: 100%; margin-top: 5px; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 46px; -webkit-appearance: none; appearance: none; }
+.field + .seg, .cats + .field, .seg + .field { margin-top: 12px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .btn { width: 100%; min-height: 48px; border-radius: 12px; font-weight: 600; border: 1px solid var(--line); margin-top: 8px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.danger { color: var(--danger); }
+.pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 p.note { color: var(--sub); font-size: 13px; line-height: 1.6; margin: 0 0 8px; }
 dialog { width: min(440px, calc(100% - 24px)); max-height: 90dvh; overflow-y: auto; border: 0; border-radius: 18px; padding: 18px; background: var(--card); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-dialog .cats { margin-bottom: 14px; }
+dialog .seg button { background: var(--bg); }
+dialog .seg button[aria-pressed="true"] { background: var(--accent); }
+dialog h2 { font-size: 17px; }
+.calc { background: var(--bg); border-radius: 12px; padding: 8px 12px; margin: 10px 0; }
 
-nav { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 nav button { min-height: 50px; color: var(--sub); font-size: 14px; }
 nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
 
@@ -105,60 +130,131 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
     <section class="summary">
       <div class="row"><span class="label" id="sum-label"></span><span class="remain" id="sum-value"></span></div>
       <div class="bar" id="sum-bar"><i></i></div>
-      <div class="detail" id="sum-detail"></div>
+      <div class="split" id="sum-split"></div>
     </section>
     <div class="entry">
       <input type="date" id="add-date" aria-label="日付">
+      <button type="button" id="pin" aria-pressed="false">日付固定</button>
       <output id="amount" aria-label="金額"></output>
     </div>
+    <div class="entry"><input id="add-memo" type="text" maxlength="100" placeholder="メモ(任意)" aria-label="メモ" autocomplete="off" enterkeyhint="done"></div>
+    <div class="seg" id="add-pay"></div>
     <div class="cats" id="add-cats"></div>
     <div class="keys" id="keys"></div>
   </main>
 
   <main id="view-list" hidden>
-    <div class="month">
-      <button id="prev" aria-label="前の月">‹</button><strong id="month-name"></strong><button id="next" aria-label="次の月">›</button>
-    </div>
+    <div class="month" id="list-month"></div>
     <div class="card" id="breakdown"></div>
     <div id="items"></div>
   </main>
 
+  <main id="view-plan" hidden>
+    <div class="seg" id="plan-tab" style="margin-bottom:10px"></div>
+    <div id="plan-budget">
+      <div class="month" id="plan-month"></div>
+      <div class="card" id="plan-pay"></div>
+      <div class="card" id="plan-cats"></div>
+      <div class="card" id="plan-calc"></div>
+    </div>
+    <div id="plan-bills" hidden>
+      <div class="month" id="cycle-month"></div>
+      <div class="card" id="cycle"></div>
+      <div class="card" id="upcoming"></div>
+    </div>
+  </main>
+
   <main id="view-set" hidden>
-    <form class="card" id="budget-form">
-      <h2>1か月の予算</h2>
-      <label class="field">金額(円)<input id="budget" type="text" inputmode="numeric" placeholder="例: 100000" autocomplete="off"></label>
-      <button class="btn primary">保存</button>
-    </form>
+    <section class="card"><h2>固定費</h2><div id="set-fixed"></div><button class="btn" id="add-fixed">固定費を追加</button></section>
+    <section class="card"><h2>変動費のカテゴリ</h2><div id="set-cats"></div><button class="btn" id="add-cat">カテゴリを追加</button></section>
+    <section class="card"><h2>カードと給料日</h2><div id="set-cards"></div></section>
     <section class="card">
       <h2>バックアップ</h2>
       <p class="note">記録はこのiPhoneの中だけに保存されます。機種変更やアプリの削除に備えて、ときどき書き出してください。</p>
       <p class="note" id="last-backup"></p>
       <button class="btn" id="export">書き出す</button>
-      <button class="btn" id="import">バックアップから復元</button>
+      <button class="btn" id="import">ファイルを読み込む</button>
       <input type="file" id="file" accept=".json,application/json" hidden>
     </section>
   </main>
 
   <nav>
-    <button data-view="add">入力</button><button data-view="list">履歴</button><button data-view="set">設定</button>
+    <button data-view="add">入力</button><button data-view="list">履歴</button><button data-view="plan">予算管理</button><button data-view="set">設定</button>
   </nav>
 </div>
 
-<dialog id="edit" aria-label="記録の編集">
-  <form id="edit-form">
-    <h2>記録の編集</h2>
-    <label class="field">金額(円)<input id="edit-amount" type="text" inputmode="numeric" autocomplete="off"></label>
-    <div class="cats" id="edit-cats"></div>
-    <label class="field">日付<input id="edit-date" type="date" required></label>
-    <label class="field">メモ<input id="edit-memo" type="text" maxlength="100" autocomplete="off"></label>
-    <button class="btn primary">保存</button>
-    <div class="pair">
-      <button class="btn danger" type="button" id="edit-delete">削除</button>
-      <button class="btn" type="button" id="edit-cancel">キャンセル</button>
-    </div>
-  </form>
-</dialog>
+<dialog id="edit"><form>
+  <h2 id="edit-title"></h2>
+  <label class="field">金額(円)<input id="edit-amount" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="cats" id="edit-cats"></div>
+  <div class="seg" id="edit-pay" style="margin-top:12px"></div>
+  <label class="field">日付<input id="edit-date" type="date" required></label>
+  <label class="field">メモ<input id="edit-memo" type="text" maxlength="100" autocomplete="off"></label>
+  <button class="btn primary">保存</button>
+  <div class="pair"><button class="btn danger" type="button" id="edit-delete">削除</button><button class="btn" type="button" data-close>キャンセル</button></div>
+</form></dialog>
+
+<dialog id="plan"><form>
+  <h2 id="plan-title"></h2>
+  <label class="field">給料(手取り)<input id="p-salary" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="calc" id="p-step1"></div>
+  <h2>現金とカードに配る</h2>
+  <label class="field">現金<input id="p-cash" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="seg" id="p-mode"></div>
+  <label class="field" id="p-card-field">カード2枚の合計(カード払いの固定費を含む)<input id="p-card" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="two" id="p-each" style="margin-top:12px">
+    <label class="field"><span id="p-card1-name"></span>(固定費を含む)<input id="p-card1" type="text" inputmode="numeric" autocomplete="off"></label>
+    <label class="field"><span id="p-card2-name"></span>(固定費を含む)<input id="p-card2" type="text" inputmode="numeric" autocomplete="off"></label>
+  </div>
+  <div class="calc" id="p-step2"></div>
+  <h2>変動費をカテゴリに分ける</h2>
+  <div class="two" id="p-cats"></div>
+  <div class="calc" id="p-step3"></div>
+  <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
+</form></dialog>
+
+<dialog id="fixed"><form>
+  <h2 id="fixed-title"></h2>
+  <label class="field">名前<input id="f-name" type="text" maxlength="30" required autocomplete="off"></label>
+  <label class="field">毎月の金額(変わるものは目安)<input id="f-amount" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="seg" id="f-pay"></div>
+  <div class="two" style="margin-top:12px">
+    <label class="field">支払日(31は月末)<input id="f-day" type="text" inputmode="numeric" placeholder="例: 27" autocomplete="off"></label>
+    <label class="field">記録を始める月<input id="f-start" type="month" required></label>
+  </div>
+  <div class="seg" id="f-kind"></div>
+  <label class="field" id="f-left-field"><span id="f-left-label"></span><input id="f-left" type="text" inputmode="numeric" autocomplete="off"></label>
+  <button class="btn primary">保存</button>
+  <div class="pair"><button class="btn danger" type="button" id="f-delete">削除</button><button class="btn" type="button" data-close>キャンセル</button></div>
+</form></dialog>
+
+<dialog id="cat"><form>
+  <h2 id="cat-title"></h2>
+  <div class="two">
+    <label class="field">名前<input id="c-name" type="text" maxlength="10" required autocomplete="off"></label>
+    <label class="field">絵文字<input id="c-icon" type="text" maxlength="8" autocomplete="off"></label>
+  </div>
+  <button class="btn primary">保存</button>
+  <div class="pair"><button class="btn" type="button" id="c-up">1つ前へ</button><button class="btn" type="button" id="c-hide"></button><button class="btn" type="button" data-close>閉じる</button></div>
+</form></dialog>
+
+<dialog id="cards"><form>
+  <h2>カードと給料日</h2>
+  <div id="cards-fields"></div>
+  <label class="field">給料日(休日なら前の平日)<input id="k-payday" type="text" inputmode="numeric" autocomplete="off"></label>
+  <p class="note">締め日・引き落とし日の31は月末です。引き落としは締め月の翌月で、休日なら後の平日になります。</p>
+  <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
+</form></dialog>
+
+<dialog id="bill"><form>
+  <h2 id="bill-title"></h2>
+  <div class="calc" id="bill-info"></div>
+  <label class="field">カード会社で確定した請求額(空欄なら記録から計算)<input id="b-amount" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
+</form></dialog>
+
 <div id="toast" role="status" hidden><span></span><button hidden>取り消す</button></div>
+<script src="logic.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
