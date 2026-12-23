@@ -73,7 +73,7 @@ function normalize(raw) {
     return {
       id: String(e.id || newId()), amount: e.amount, category: String(e.category || ''), pay: payId(e.pay),
       date: e.date, memo: String(e.memo || ''), created: Number(e.created) || 0,
-      ...(e.fixed ? { fixed: String(e.fixed), name: String(e.name || '固定費') } : {}),
+      ...(e.fixed ? { fixed: String(e.fixed), name: String(e.name || '固定費'), kept: !!e.kept } : {}),
     };
   });
   const categories = (Array.isArray(raw.categories) ? raw.categories : DEFAULT_CATS)
@@ -416,6 +416,7 @@ function saveEdit() {
   const amount = parseAmount($('edit-amount').value);
   if (!amount) return alert(`金額は1円以上、${MAX_DIGITS}桁以内の数字で入力してください`);
   const next = { ...editing, amount, date: $('edit-date').value, memo: $('edit-memo').value.trim() };
+  if (next.fixed) next.kept = true; // 手で直した固定費は、設定にそろえる対象から外す
   if (commit({ entries: data.entries.map((e) => (e.id === next.id ? next : e)) })) toast('変更を保存しました');
   $('edit').close();
 }
@@ -734,6 +735,7 @@ function savePeriod() {
 
 function renderSettings() {
   renderMoneySettings();
+  renderMismatch();
   const total = sum(data.fixed.filter((f) => !f.end || f.end >= monthOf(today())));
   $('set-fixed').replaceChildren(...data.fixed.map((f) => {
     const detail = f.amount && f.day
@@ -750,6 +752,31 @@ function renderSettings() {
     ...CARD_IDS.map((id) => el('div', {}, payName(id), el('small', { textContent: `${day(data.cards[id].close)}日締め・翌月${day(data.cards[id].payDay)}日払い` }))),
     el('div', {}, '給料日', el('small', { textContent: `毎月${day(data.payday)}日` }))), '›'));
   $('last-backup').textContent = `前回の書き出し: ${data.lastBackup ? data.lastBackup.replaceAll('-', '/') : 'まだありません'}`;
+}
+
+// 記録済みの固定費を今の設定にそろえる(sync = false なら、そのまま残すと印を付ける)
+function resolveFixed(list, sync) {
+  const before = data.entries;
+  const map = new Map(list.map((m) => [m.entry.id, sync ? m.next : { ...m.entry, kept: true }]));
+  const entries = before.map((e) => (map.has(e.id) ? map.get(e.id) : e)).filter(Boolean);
+  if (commit({ entries }) && sync) toast(`記録済みの${list.length}件をそろえました`, () => commit({ entries: before }));
+}
+const recordText = (e) => `${shortDate(e.date)} ${e.name} ${yen(e.amount)}(${payName(e.pay)})`;
+function askResolve(id) {
+  const list = fixedMismatch(data).filter((m) => m.entry.fixed === id);
+  if (!list.length) return;
+  const all = list.every((m) => !m.next);
+  resolveFixed(list, confirm(`すでに記録された${list.length}件も${all ? '消しますか' : '新しい内容に直しますか'}?\n${list.map((m) => recordText(m.entry)).join('\n')}\n\n「キャンセル」なら、これからの分だけに反映します。`));
+}
+function renderMismatch() {
+  const list = fixedMismatch(data);
+  $('set-mismatch').hidden = !list.length;
+  $('set-mismatch').replaceChildren(el('h2', { textContent: '記録済みの固定費が今の設定と違います' }),
+    ...list.map((m) => el('div', { className: 'budget' }, el('div', { textContent: recordText(m.entry) }),
+      el('div', { className: 'detail', textContent: m.next ? `→ ${recordText(m.next)}` : '→ 今の設定に無いので消します' }))),
+    el('div', { className: 'pair' },
+      el('button', { className: 'btn', textContent: 'このまま残す', onclick: () => resolveFixed(list, false) }),
+      el('button', { className: 'btn primary', textContent: '設定にそろえる', onclick: () => resolveFixed(list, true) })));
 }
 
 let fixedEdit = null;
@@ -803,11 +830,15 @@ function saveFixed() {
     toast(n ? `保存しました。支払日を過ぎた${n}件を記録しました` : '保存しました');
   }
   $('fixed').close();
+  askResolve(next.id);
 }
 function deleteFixed() {
   const before = data.fixed;
   $('fixed').close();
-  if (commit({ fixed: before.filter((f) => f.id !== fixedEdit.id) })) toast('削除しました(記録済みの分は残ります)', () => commit({ fixed: before }));
+  if (commit({ fixed: before.filter((f) => f.id !== fixedEdit.id) })) {
+    toast('削除しました', () => commit({ fixed: before }));
+    askResolve(fixedEdit.id);
+  }
 }
 
 let catEdit = null;

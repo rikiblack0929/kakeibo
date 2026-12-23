@@ -125,6 +125,23 @@ function dueFixed(data, now) {
   }
   return due;
 }
+// 記録済みの固定費のうち、今の設定と違うもの。next はそろえた後の記録(null は設定に無いので消す)
+// kept は、利用者がわざと違う内容にした記録
+function fixedMismatch(data) {
+  const list = [];
+  for (const e of data.entries) {
+    if (!e.fixed || e.kept) continue;
+    const f = data.fixed.find((x) => x.id === e.fixed);
+    const ym = monthOf(e.date);
+    if (!f || !isActive(f, ym)) {
+      list.push({ entry: e, next: null });
+      continue;
+    }
+    const next = { ...e, name: f.name, amount: f.amount, pay: f.pay, date: dayIn(ym, f.day) };
+    if (['name', 'amount', 'pay', 'date'].some((k) => next[k] !== e[k])) list.push({ entry: e, next });
+  }
+  return list;
+}
 // 期間内でまだ記録になっていない固定費
 function plannedFixed(data, range) {
   const list = [];
@@ -248,6 +265,6 @@ if (typeof module !== 'undefined') {
   module.exports = {
     periodMonth, setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
     payday, salaryRange, rangeFor, salaryMonthFor, dueFixed, plannedFixed, salaryFixed, computePlan, planFor, salaryBudget,
-    monthBudget, pace, bill, salaryCycle, nextCycleMonth,
+    monthBudget, fixedMismatch, pace, bill, salaryCycle, nextCycleMonth,
   };
 }
