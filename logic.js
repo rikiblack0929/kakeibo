@@ -1,7 +1,8 @@
 'use strict';
 // 画面に依存しない計算だけを置く。日付は 'YYYY-MM-DD'、月は 'YYYY-MM' の文字列で扱う
 
-const PERIOD_START = 28; // 予算の月は28日〜翌月27日。開始日の月の名前で呼ぶ
+let periodStart = 28; // 予算の月が始まる日。始まる日の月の名前で呼ぶ(例: 11/28〜12/27 は11月)
+const setPeriodStart = (day) => { periodStart = day; };
 const CARD_IDS = ['card1', 'card2'];
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -64,8 +65,8 @@ function toBusinessDay(s, step) {
 }
 
 /* ---------- 期間 ---------- */
-const periodOf = (date) => (Number(date.slice(8)) >= PERIOD_START ? monthOf(date) : addMonths(monthOf(date), -1));
-const periodRange = (p) => [dayIn(p, PERIOD_START), dayIn(addMonths(p, 1), PERIOD_START - 1)];
+const periodOf = (date) => (date >= dayIn(monthOf(date), periodStart) ? monthOf(date) : addMonths(monthOf(date), -1));
+const periodRange = (p) => [dayIn(p, periodStart), addDays(dayIn(addMonths(p, 1), periodStart), -1)];
 
 // 締め月 ym の請求。引き落としは翌月、休日なら後の平日
 function billInfo(card, ym) {
@@ -219,7 +220,7 @@ function nextCycleMonth(data, now) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
+    setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
     payday, salaryRange, dueFixed, plannedFixed, periodFixed, computePlan, planFor, usage, pace, bill, billsPaidIn,
     salaryCycle, nextCycleMonth,
   };

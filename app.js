@@ -105,6 +105,7 @@ function normalize(raw) {
       card2: normalizeCard(raw.cards?.card2, { name: 'カード2', close: 31, payDay: 27 }),
     },
     payday: dayNum(raw.payday, 25),
+    periodStart: dayNum(raw.periodStart, 28),
     lastPay: payId(raw.lastPay),
     since: isDate(raw.since) ? raw.since : today(),
     lastBackup: isDate(raw.lastBackup) ? raw.lastBackup : '',
@@ -131,6 +132,7 @@ function load() {
   }
 }
 let data = load();
+setPeriodStart(data.periodStart);
 
 // 書き込みに成功したときだけ画面側のデータを差し替える
 function commit(changes) {
@@ -142,6 +144,7 @@ function commit(changes) {
     return false;
   }
   data = next;
+  setPeriodStart(data.periodStart);
   render();
   return true;
 }
@@ -627,7 +630,58 @@ function saveBill() {
 }
 
 /* ---------- 設定 ---------- */
+const nextPeriod = () => addMonths(periodOf(today()), 1);
+
+function renderMoneySettings() {
+  const now = periodOf(today());
+  const salary = [now, nextPeriod()].map((p) => planFor(data, p).salary);
+  const row = (name, detail, value, onclick) => el('button', { className: 'item', onclick },
+    el('span', { className: 'name' }, name, el('small', { textContent: detail })), el('strong', { textContent: value }));
+  const detail = salary[0] === salary[1] ? '手取り' : `${periodText(now)}は ${yen(salary[0])}、${periodText(nextPeriod())}から変更`;
+  $('set-money').replaceChildren(
+    row('給料', detail, salary[1] ? yen(salary[1]) : '未入力', openSalary),
+    row('予算の区間', `今の区間 ${periodText(now)}`, `${data.periodStart === 31 ? '月末' : `${data.periodStart}日`}から`, openPeriod));
+}
+let salaryFrom = '';
+function openSalary() {
+  const now = periodOf(today());
+  pickSalaryFrom(planFor(data, now).salary ? nextPeriod() : now);
+  $('salary').showModal();
+}
+function pickSalaryFrom(period) {
+  salaryFrom = period;
+  const now = periodOf(today());
+  segment($('s-from'), [now, nextPeriod()].map((p, i) => [p, `${i ? '次' : '今'}の区間 ${periodText(p)}`]), period, pickSalaryFrom);
+  $('s-amount').value = planFor(data, period).salary || '';
+}
+function saveSalary() {
+  const salary = parseAmount($('s-amount').value);
+  if (salary === null) return badMoney();
+  if (commit({ plans: { ...data.plans, [salaryFrom]: { ...planFor(data, salaryFrom), salary } } })) toast('給料を保存しました');
+  $('salary').close();
+}
+function openPeriod() {
+  $('r-start').value = data.periodStart;
+  previewPeriod();
+  $('period').showModal();
+}
+function previewPeriod() {
+  const day = parseDay($('r-start').value);
+  if (!day) return $('r-preview').replaceChildren(line('1〜31で入力してください', ''));
+  setPeriodStart(day); // 表示用に一時的に切り替える
+  const now = periodOf(today());
+  $('r-preview').replaceChildren(...[now, addMonths(now, 1)].map((p, i) => line(`${i ? '次' : '今'}の区間(${monthName(p)})`, periodText(p))));
+  setPeriodStart(data.periodStart);
+}
+function savePeriod() {
+  const day = parseDay($('r-start').value);
+  if (!day) return alert('始まる日を1〜31で入力してください');
+  if (commit({ periodStart: day })) toast('予算の区間を変更しました');
+  $('period').close();
+}
+
 function renderSettings() {
+  renderMoneySettings();
   const total = sum(data.fixed.filter((f) => !f.end || f.end >= monthOf(today())));
   $('set-fixed').replaceChildren(...data.fixed.map((f) => {
     const detail = f.amount && f.day
@@ -776,6 +830,7 @@ function applySettings(raw) {
     ...data,
     cards: raw.cards || data.cards,
     payday: raw.payday || data.payday,
+    periodStart: raw.periodStart || data.periodStart,
     categories: [...cats.map((c) => ({ ...data.categories.find((x) => x.id === c.id), ...c })), ...data.categories.filter((c) => !ids.has(c.id))],
     fixed: [...data.fixed, ...(raw.fixed || []).filter((f) => !names.has(f.name))],
   });
@@ -834,6 +889,9 @@ onSubmit('fixed', saveFixed);
 onSubmit('cat', () => saveCat());
 onSubmit('cards', saveCards);
 onSubmit('bill', saveBill);
+onSubmit('salary', saveSalary);
+onSubmit('period', savePeriod);
+$('r-start').oninput = previewPeriod;
 $('plan').oninput = renderPlanForm;
 $('edit-delete').onclick = deleteEdit;
 $('f-delete').onclick = deleteFixed;

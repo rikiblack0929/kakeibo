@@ -201,6 +201,7 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
   </main>
 
   <main id="view-set" hidden>
+    <section class="card"><h2>給料と予算の区間</h2><div id="set-money"></div></section>
     <section class="card"><h2>固定費</h2><div id="set-fixed"></div><button class="btn" id="add-fixed">固定費を追加</button></section>
     <section class="card"><h2>変動費のカテゴリ</h2><div id="set-cats"></div><button class="btn" id="add-cat">カテゴリを追加</button></section>
     <section class="card"><h2>カードと給料日</h2><div id="set-cards"></div></section>
@@ -285,6 +286,22 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 700; }
   <div id="cards-fields"></div>
   <label class="field">給料日(休日なら前の平日)<input id="k-payday" type="text" inputmode="numeric" autocomplete="off"></label>
   <p class="note">締め日・引き落とし日の31は月末です。引き落としは締め月の翌月で、休日なら後の平日になります。</p>
+  <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
+</form></dialog>
+
+<dialog id="salary"><form>
+  <h2>給料</h2>
+  <p class="note">いつの予算から使うかを選んでください。それより前の予算は変わりません。</p>
+  <div class="seg" id="s-from" style="grid-auto-flow:row"></div>
+  <label class="field">手取りの金額<input id="s-amount" type="text" inputmode="numeric" autocomplete="off"></label>
+  <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
+</form></dialog>
+
+<dialog id="period"><form>
+  <h2>予算の区間</h2>
+  <label class="field">毎月の始まる日(31は月末)<input id="r-start" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></label>
+  <div class="calc" id="r-preview"></div>
+  <p class="note">過去の記録も新しい区間で集計し直します。記録そのものと、カードの締め日は変わりません。</p>
   <div class="pair"><button class="btn" type="button" data-close>キャンセル</button><button class="btn primary">保存</button></div>
 </form></dialog>
 
