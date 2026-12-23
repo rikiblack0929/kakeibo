@@ -99,6 +99,8 @@ function normalize(raw) {
     v: 2, entries, categories, plans,
     fixed: (raw.fixed || []).map(normalizeFixed),
     recorded: { ...raw.recorded },
+    moves: Object.fromEntries(Object.entries(raw.moves || {}).filter(([k, l]) => isMonth(k) && Array.isArray(l))
+      .map(([k, l]) => [k, l.filter((m) => m && money(m.amount)).map((m) => ({ from: String(m.from), to: String(m.to), amount: m.amount }))])),
     bills: Object.fromEntries(Object.entries(raw.bills || {}).filter(([, n]) => Number.isSafeInteger(n) && n >= 0)),
     cards: {
       card1: normalizeCard(raw.cards?.card1, { name: 'カード1', close: 31, payDay: 27 }),
@@ -537,7 +539,7 @@ function renderCats() {
   pager($('plan-month'), periodName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderCats(); });
   $('cats-rows').hidden = !hasPlan(m.plan);
   if (!hasPlan(m.plan)) return $('cats-chart').replaceChildren(...noPlan(m.plan, m.ym));
-  const cats = byCategory(m.list, m.plan.cats);
+  const cats = byCategory(m.list, m.cats);
   $('cats-chart').replaceChildren(budgetDonut(cats, m.used, m.budget),
     facts([['予算', m.budget], ['使った', m.used], ...(current ? [['1日あと', pace(m.budget - m.used, m.range[1], now).perDay]] : [])]));
   const rows = cats.filter((x) => x.budget || x.amount).map(({ c, amount, budget }) => {
@@ -550,7 +552,52 @@ function renderCats() {
       el('div', { className: 'row detail' }, el('span', { textContent: `${yen(amount)} / ${yen(budget)}` }), el('span', { textContent: left ? `1日 ${yen(p.perDay)}` : '' })),
       ...(left && p.week < budget - amount ? [el('div', { className: 'detail', textContent: `今週あと ${yen(p.week)}` })] : []));
   });
-  $('cats-rows').replaceChildren(el('h2', { textContent: 'カテゴリごとの残り' }), ...(rows.length ? rows : [note('まだ記録がありません')]), planButton(m.plan, m.ym));
+  $('cats-rows').replaceChildren(el('h2', { textContent: 'カテゴリごとの残り' }), ...(rows.length ? rows : [note('まだ記録がありません')]),
+    ...m.moves.map((v, i) => el('div', { className: 'line' },
+      el('span', { textContent: `この月だけ: ${category(v.from).name} → ${category(v.to).name} ${yen(v.amount)}` }),
+      el('button', { className: 'link', textContent: '取り消す', onclick: () => undoMove(i) }))),
+    ...(Object.keys(m.plan.cats).length ? [el('button', { className: 'btn', textContent: 'この月だけ予算を移す', onclick: openMove })] : []),
+    planButton(m.plan, m.ym));
+}
+const setMoves = (list) => commit({ moves: { ...data.moves, [planPeriod]: list } });
+function undoMove(index) {
+  const before = data.moves[planPeriod];
+  if (setMoves(before.filter((_, i) => i !== index))) toast('予算の移動を取り消しました');
+}
+// 残りが一番多いカテゴリから、一番少ないカテゴリへ移す形を最初に出す
+function openMove() {
+  const m = monthBudget(data, planPeriod, today());
+  const cats = byCategory(m.list, m.cats).filter((x) => !x.c.hidden || x.budget || x.amount);
+  const order = [...cats].sort((a, b) => (b.budget - b.amount) - (a.budget - a.amount));
+  const options = () => cats.map((x) => el('option', { value: x.c.id, textContent: `${x.c.icon} ${x.c.name}(残り ${yen(x.budget - x.amount)})` }));
+  $('move-title').textContent = `${periodName(planPeriod)}だけ予算を移す`;
+  $('m-from').replaceChildren(...options());
+  $('m-to').replaceChildren(...options());
+  $('m-from').value = order[0].c.id;
+  $('m-to').value = (order.filter((x) => x.budget || x.amount).pop() || order[0]).c.id;
+  $('m-amount').value = '';
+  previewMove();
+  $('move').showModal();
+}
+function previewMove() {
+  const m = monthBudget(data, planPeriod, today());
+  const amount = parseAmount($('m-amount').value) || 0;
+  const row = (id, diff) => {
+    const budget = m.cats[id] || 0;
+    const rest = budget + diff - sum(m.list.filter((e) => e.category === id));
+    return [line(category(id).name, `予算 ${yen(budget)} → ${yen(budget + diff)}`),
+      Object.assign(line('移した後', restText(rest)), { className: `line sub${rest < 0 ? ' over' : ''}` })];
+  };
+  $('m-preview').replaceChildren(...row($('m-from').value, -amount), ...row($('m-to').value, amount));
+}
+function saveMove() {
+  const m = monthBudget(data, planPeriod, today());
+  const v = { from: $('m-from').value, to: $('m-to').value, amount: parseAmount($('m-amount').value) };
+  if (!v.amount) return alert('移す金額を数字で入力してください');
+  if (v.from === v.to) return alert('違うカテゴリを選んでください');
+  if (v.amount > (m.cats[v.from] || 0)) return alert(`${category(v.from).name}の予算 ${yen(m.cats[v.from] || 0)} より多くは移せません`);
+  if (setMoves([...m.moves, v])) toast(`${category(v.from).name}から${category(v.to).name}へ ${yen(v.amount)} 移しました`);
+  $('move').close();
 }
 const balance = (n, over, left) => (n < 0
   ? Object.assign(line(over, yen(-n)), { className: 'line over' })
@@ -974,6 +1021,8 @@ onSubmit('cat', () => saveCat());
 onSubmit('cards', saveCards);
 onSubmit('bill', saveBill);
 onSubmit('salary', saveSalary);
+onSubmit('move', saveMove);
+$('move').oninput = previewMove;
 onSubmit('period', savePeriod);
 for (const id of ['r-start', 'r-end']) $(id).oninput = () => linkPeriod(id);
 $('plan').oninput = renderPlanForm;

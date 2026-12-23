@@ -217,7 +217,14 @@ function monthBudget(data, period, now) {
   const plan = planFor(data, ym);
   const calc = computePlan(plan, salaryFixed(data, ym, now));
   const list = data.entries.filter((e) => !e.fixed && within(e.date, range));
-  return { ym, plan, range, list, used: sum(list), budget: calc.catTotal || calc.variable.all };
+  // この月だけの移動。合計は変わらない
+  const cats = { ...plan.cats };
+  const moves = data.moves[period] || [];
+  for (const m of moves) {
+    cats[m.from] = (cats[m.from] || 0) - m.amount;
+    cats[m.to] = (cats[m.to] || 0) + m.amount;
+  }
+  return { ym, plan, range, list, cats, moves, used: sum(list), budget: calc.catTotal || calc.variable.all };
 }
 // 残りを日割りにし、今週(日曜まで)に使える額を出す
 function pace(rest, end, now) {
