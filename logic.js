@@ -1,7 +1,7 @@
 'use strict';
 // 画面に依存しない計算だけを置く。日付は 'YYYY-MM-DD'、月は 'YYYY-MM' の文字列で扱う
 
-let periodStart = 28; // 予算の月が始まる日。始まる日の月の名前で呼ぶ(例: 11/28〜12/27 は11月)
+let periodStart = 28; // 予算の月が始まる日。保存用のキーは始まる日の月(画面での呼び名は periodMonth)
 const setPeriodStart = (day) => { periodStart = day; };
 const CARD_IDS = ['card1', 'card2'];
 
@@ -67,6 +67,18 @@ function toBusinessDay(s, step) {
 /* ---------- 期間 ---------- */
 const periodOf = (date) => (date >= dayIn(monthOf(date), periodStart) ? monthOf(date) : addMonths(monthOf(date), -1));
 const periodRange = (p) => [dayIn(p, periodStart), addDays(dayIn(addMonths(p, 1), periodStart), -1)];
+// 画面での呼び名: 期間の中で日数が一番多い月(同じなら早いほう)
+function periodMonth([from, to]) {
+  let best = '';
+  let most = 0;
+  for (let ym = monthOf(from); ym <= monthOf(to); ym = addMonths(ym, 1)) {
+    const first = from > `${ym}-01` ? from : `${ym}-01`;
+    const end = to < dayIn(ym, 31) ? to : dayIn(ym, 31);
+    const days = daysBetween(first, end) + 1;
+    if (days > most) [best, most] = [ym, days];
+  }
+  return best;
+}
 
 // 締め月 ym の請求。引き落としは翌月、休日なら後の平日
 function billInfo(card, ym) {
@@ -220,7 +232,7 @@ function nextCycleMonth(data, now) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
+    periodMonth, setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
     payday, salaryRange, dueFixed, plannedFixed, periodFixed, computePlan, planFor, usage, pace, bill, billsPaidIn,
     salaryCycle, nextCycleMonth,
   };

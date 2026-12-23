@@ -198,6 +198,7 @@ function pager(box, title, detail, onStep, canNext = true) {
   next.setAttribute('aria-label', '次へ');
   box.replaceChildren(prev, el('div', {}, el('strong', { textContent: title }), el('span', { className: 'label', textContent: detail })), next);
 }
+const periodName = (p) => monthName(periodMonth(periodRange(p)));
 const periodText = (p) => periodRange(p).map(shortDate).join('〜');
 function progress(used, budget, color) {
   const bar = el('div', { className: `bar${used > budget ? ' full' : ''}` }, el('i'));
@@ -306,7 +307,7 @@ let calDay = null; // 選んだ日。null なら期間すべて
 function renderCalendar() {
   const now = today();
   const range = periodRange(calPeriod);
-  pager($('cal-month'), monthName(calPeriod), periodText(calPeriod), (n) => {
+  pager($('cal-month'), periodName(calPeriod), periodText(calPeriod), (n) => {
     calPeriod = addMonths(calPeriod, n);
     calDay = null;
     renderCalendar();
@@ -454,7 +455,7 @@ function renderPlan() {
 function renderBudget() {
   const now = today();
   const current = periodOf(now) === planPeriod;
-  pager($('plan-month'), monthName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderBudget(); });
+  pager($('plan-month'), periodName(planPeriod), periodText(planPeriod), (n) => { planPeriod = addMonths(planPeriod, n); renderBudget(); });
   const { plan, fixed, calc, used } = budgetOf(planPeriod);
   const ready = hasPlan(plan);
   const decide = el('button', { className: 'btn primary', textContent: ready ? '予算を変更' : '予算を決める', onclick: openPlan });
@@ -531,7 +532,7 @@ const MONEY_FIELDS = ['salary', 'cash', 'card', 'card1', 'card2'];
 function openPlan() {
   const plan = planFor(data, planPeriod);
   planMode = plan.mode;
-  $('plan-title').textContent = `${monthName(planPeriod)}からの予算`;
+  $('plan-title').textContent = `${periodName(planPeriod)}からの予算`;
   for (const k of MONEY_FIELDS) $(`p-${k}`).value = plan[k] || '';
   for (const id of CARD_IDS) $(`p-${id}-name`).textContent = payName(id);
   const cats = data.categories.filter((c) => !c.hidden || plan.cats[c.id]);
@@ -670,7 +671,7 @@ function previewPeriod() {
   if (!day) return $('r-preview').replaceChildren(line('1〜31で入力してください', ''));
   setPeriodStart(day); // 表示用に一時的に切り替える
   const now = periodOf(today());
-  $('r-preview').replaceChildren(...[now, addMonths(now, 1)].map((p, i) => line(`${i ? '次' : '今'}の区間(${monthName(p)})`, periodText(p))));
+  $('r-preview').replaceChildren(...[now, addMonths(now, 1)].map((p, i) => line(`${i ? '次' : '今'}の区間(${periodName(p)})`, periodText(p))));
   setPeriodStart(data.periodStart);
 }
 function savePeriod() {
