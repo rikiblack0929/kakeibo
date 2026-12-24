@@ -208,7 +208,30 @@ function salaryBudget(data, ym, now) {
   const used = Object.fromEntries(PAY_IDS.map((p) => [p, sum(list.filter((e) => e.pay === p))]));
   used.card = used.card1 + used.card2;
   used.all = used.cash + used.card;
-  return { ym, plan, fixed, ranges, list, used, calc: computePlan(plan, fixed) };
+  const calc = computePlan(plan, fixed);
+  // budget は、その期間だけの移動を反映した変動費の予算(calc は決めたままの配分)
+  const budget = { ...calc.variable };
+  for (const p of PAY_IDS) {
+    const n = movedInto(data, p, ym);
+    if (budget[p] !== null) budget[p] += n;
+    if (p !== 'cash') budget.card += n;
+    budget.all += n;
+  }
+  return { ym, plan, fixed, ranges, list, used, calc, budget };
+}
+// 支払い方法 pay の、ym の給料の分に移ってきた額(出ていった分はマイナス)
+function movedInto(data, pay, ym) {
+  const is = (side) => side.pay === pay && side.ym === ym;
+  return data.payMoves.reduce((t, m) => t + (is(m.to) ? m.amount : 0) - (is(m.from) ? m.amount : 0), 0);
+}
+// 今の期間の pay が足りないとき、代わりに減らせる予算。今の現金をカードに回すことはしない(急な出費に備える)
+function moveSources(data, pay, now) {
+  const current = (p) => ({ pay: p, ym: salaryMonthFor(data, p, now) });
+  const to = current(pay);
+  const cards = CARD_IDS.filter((id) => id !== pay).map(current);
+  if (pay === 'cash') return { to, from: [...cards, { pay: 'cash', ym: addMonths(to.ym, 1) }] };
+  const each = planFor(data, to.ym).mode === 'each'; // 合算の予算ならカード同士で移す意味がない
+  return { to, from: [...(each ? cards : []), { pay: 'cash', ym: to.ym }] };
 }
 // ふだんの1か月の予算。カテゴリ予算の合計を全体とし、決めていなければ変動費に使える額にする
 function monthBudget(data, period, now) {
@@ -259,7 +282,7 @@ function salaryCycle(data, ym, now) {
     ...plannedFixed(data, range).filter((e) => e.pay === 'cash'),
   ].sort((a, b) => a.date.localeCompare(b.date));
   const plan = planFor(data, ym);
-  return { range, bills, fixed, salary: plan.salary, cashBudget: plan.cash, rest: plan.salary - sum(bills) - sum(fixed) };
+  return { range, bills, fixed, salary: plan.salary, cashBudget: plan.cash + movedInto(data, 'cash', ym), rest: plan.salary - sum(bills) - sum(fixed) };
 }
 // 次に来るカードの引き落としを払う給料の月
 function nextCycleMonth(data, now) {
@@ -272,6 +295,6 @@ if (typeof module !== 'undefined') {
   module.exports = {
     periodMonth, setPeriodStart, addDays, addMonths, monthsBetween, dayIn, holidays, toBusinessDay, periodOf, periodRange, billInfo, closingMonth,
     payday, salaryRange, rangeFor, salaryMonthFor, dueFixed, plannedFixed, salaryFixed, computePlan, planFor, salaryBudget,
-    monthBudget, fixedMismatch, pace, bill, salaryCycle, nextCycleMonth,
+    monthBudget, moveSources, fixedMismatch, pace, bill, salaryCycle, nextCycleMonth,
   };
 }

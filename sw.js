@@ -1,5 +1,5 @@
 // 全ファイルをまとめて入れ替える。何か変更したら CACHE の番号を必ず上げる
-const CACHE = 'kakeibo-8';
+const CACHE = 'kakeibo-9';
 const FILES = ['./', 'logic.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
